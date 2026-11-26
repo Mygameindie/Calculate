@@ -89,8 +89,8 @@ EN = {
     "dlg_new_title": "New {entity}", "dlg_edit_title": "Edit {entity}",
     "confirm_delete": "Delete this {entity}: \"{name}\"?\nThis cannot be undone (a backup is "
                       "recommended).",
-    "confirm_restore": "Restore backup \"{file}\"?\nAll current records will be replaced. Automation "
-                       "tokens, approvals and the audit log are kept from the current data. A "
+    "confirm_restore": "Restore backup \"{file}\"?\nAll current records will be replaced. Settings, "
+                       "automation tokens, approvals and the audit log are kept as they are now. A "
                        "safety backup of the current data is taken first.",
     "confirm_import": "Import \"{file}\"?\nMatching records are updated and new ones created. "
                       "If any row is invalid nothing is imported.",
@@ -389,7 +389,7 @@ TH = {
     "dlg_new_title": "เพิ่ม{entity}", "dlg_edit_title": "แก้ไข{entity}",
     "confirm_delete": "ลบ{entity} \"{name}\" ใช่หรือไม่?\nการลบย้อนกลับไม่ได้ (แนะนำให้สำรองข้อมูลก่อน)",
     "confirm_restore": "กู้คืนข้อมูลสำรอง \"{file}\" ใช่หรือไม่?\nรายการปัจจุบันทั้งหมดจะถูกแทนที่ "
-                       "ส่วนโทเค็นอัตโนมัติ การอนุมัติ และบันทึกการตรวจสอบจะคงไว้จากข้อมูลปัจจุบัน "
+                       "ส่วนการตั้งค่า โทเค็นอัตโนมัติ การอนุมัติ และบันทึกการตรวจสอบจะคงไว้ตามปัจจุบัน "
                        "ระบบจะสำรองข้อมูลปัจจุบันไว้ก่อน",
     "confirm_import": "นำเข้า \"{file}\" ใช่หรือไม่?\nรายการที่ตรงกันจะถูกอัปเดตและรายการใหม่จะถูกสร้าง "
                       "หากมีแถวใดไม่ถูกต้องจะไม่นำเข้าเลย",

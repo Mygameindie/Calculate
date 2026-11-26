@@ -2,11 +2,12 @@
 check and a SHA-256 manifest, and restoring always takes a safety backup of
 the current data first.
 
-Restore keeps security state from the *current* database: automation tokens,
-approval requests and the audit log are never taken from the backup, so an old
-file cannot resurrect revoked tokens, re-open used approvals or rewrite
-history. Files are read exactly once into a private staging copy; hashing,
-validation, approval and the restore itself all use that copy.
+Restore replaces only business tables, inside one write transaction on the
+live database. Settings, automation tokens, approval requests, the audit log
+and internal metadata always stay as they are live, so an old file cannot
+resurrect revoked tokens, re-open used approvals, switch off owner
+confirmation or rewrite history. Files are read exactly once into a private
+staging copy; hashing, validation, approval and the restore all use that copy.
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ from .errors import AppError, PermissionDenied, ValidationError
 from .version import __version__
 
 REQUIRED_TABLES = {"meta", "settings", "currencies", "accounts", "transactions", "audit_log"}
-PRESERVED_TABLES = ("automation_tokens", "approval_requests", "audit_log")
 
 
 def _sha256(path: Path) -> str:
@@ -158,62 +158,65 @@ def verify_backup(path, expected_sha: str | None = None, name: str | None = None
     return result
 
 
-def _live_marker(ledger) -> tuple:
-    c = ledger.conn
-    return (c.execute("SELECT COALESCE(MAX(id),0) FROM audit_log").fetchone()[0],
-            tuple(tuple(r) for r in c.execute(
-                "SELECT id, status FROM approval_requests ORDER BY id")),
-            tuple(tuple(r) for r in c.execute(
-                "SELECT id, revoked_at FROM automation_tokens ORDER BY id")))
+# Business tables restored from a backup, parents first. Everything else -
+# settings, automation tokens, approval requests, the audit log and internal
+# meta - always stays as it is in the live database.
+RESTORE_TABLES = ("currencies", "exchange_rates", "accounts", "categories", "subscriptions",
+                  "transactions", "budgets", "assets", "credentials", "report_schedules")
+PRESERVED = ("settings", "automation_tokens", "approval_requests", "audit_log", "meta")
+# A currency that only exists in the backup gets this automation approval
+# threshold: every automation transaction in it needs a human approval until
+# the owner sets a real threshold.
+RECOVERED_CURRENCY_THRESHOLD = 0
 
 
-def _build_merged(ledger, staged: Path, merged: Path, appr: int | None, check: dict,
-                  safety_file: str, source_name: str) -> None:
-    """Build the database that will replace the live one: business data from the
-    backup, security tables and audit log from the live database, the approval
-    consumed and the restore audited - in one transaction on the copy."""
-    merged.write_bytes(staged.read_bytes())
-    m = sqlite3.connect(str(merged), isolation_level=None)
-    m.row_factory = sqlite3.Row
-    try:
-        m.execute("PRAGMA journal_mode=DELETE")
-        db.migrate(m)
-        m.execute("ATTACH DATABASE ? AS live", (str(ledger.paths.database),))
-        m.execute("BEGIN IMMEDIATE")
-        m.execute("DROP TRIGGER IF EXISTS main.audit_no_update")
-        m.execute("DROP TRIGGER IF EXISTS main.audit_no_delete")
-        for t in ("approval_requests", "audit_log", "automation_tokens"):
-            m.execute(f"DELETE FROM main.{t}")
-        for t in ("automation_tokens", "approval_requests", "audit_log"):
-            cols = ", ".join(r[1] for r in m.execute(f"PRAGMA live.table_info({t})"))
-            m.execute(f"INSERT INTO main.{t}({cols}) SELECT {cols} FROM live.{t}")
-        m.execute("UPDATE main.meta SET value=(SELECT value FROM live.meta WHERE "
-                  "key='instance_id') WHERE key='instance_id'")
-        if appr:
-            cur = m.execute("UPDATE main.approval_requests SET status='consumed', "
-                            "consumed_at=? WHERE id=? AND status='approved'", (now_iso(), appr))
-            if cur.rowcount != 1:
-                raise PermissionDenied("err_approval_invalid", reason="already_used")
-        ledger._audit("backup.restore", "backup", source_name,
-                      {"sha256": check["sha256"], "safety_backup": safety_file,
-                       "preserved_from_current": list(PRESERVED_TABLES)}, appr, conn=m)
-        m.execute("COMMIT")
-        m.execute("DETACH DATABASE live")
-        db.migrate(m)  # re-creates the append-only audit triggers
-        if not db.integrity_ok(m):
-            raise AppError("err_backup_corrupt", file=merged.name)
-    except BaseException:
-        if m.in_transaction:
-            m.execute("ROLLBACK")
-        raise
-    finally:
-        m.close()
+def _validate_source_schema(conn: sqlite3.Connection) -> dict[str, list[str]]:
+    """Columns to copy per table: exactly the live columns, which the backup
+    must all have. Nothing from the backup's DDL, triggers or views is used."""
+    cols = {}
+    for t in RESTORE_TABLES:
+        live = [r[1] for r in conn.execute(f"PRAGMA main.table_info({t})")]
+        src = {r[1] for r in conn.execute(f"PRAGMA src.table_info({t})")}
+        if not live or not src or not set(live) <= src:
+            raise AppError("err_backup_invalid", file="", reason=f"schema:{t}")
+        cols[t] = live
+    return cols
+
+
+def _recheck_authority(ledger, appr: int | None, params_hash: str) -> None:
+    """Inside the live write transaction: the token must still be valid and the
+    approval still approved, unexpired and for this exact restore; then it is
+    consumed in the same transaction."""
+    a = ledger.actor
+    if a.is_owner:
+        return
+    t = ledger.conn.execute("SELECT revoked_at FROM automation_tokens WHERE id=?",
+                            (a.token_id,)).fetchone()
+    if t is None or t[0]:
+        raise PermissionDenied("err_token_invalid")
+    r = ledger.conn.execute("SELECT * FROM approval_requests WHERE id=?", (appr,)).fetchone()
+    if r is None or r["token_id"] != a.token_id or r["op_hash"] != params_hash:
+        raise PermissionDenied("err_approval_invalid", reason="operation_mismatch")
+    if r["status"] != "approved":
+        raise PermissionDenied("err_approval_invalid", reason=r["status"])
+    if r["expires_at"] < now_iso():
+        raise PermissionDenied("err_approval_invalid", reason="expired")
+    ledger._consume(appr)
 
 
 def restore_backup(ledger, path, approval_id: int | None = None) -> dict:
+    """Restore business records from a verified backup.
+
+    The backup's bytes are read once into a staging copy, which is verified and
+    attached read-only-in-practice (never written) with trusted_schema OFF.
+    Inside one BEGIN IMMEDIATE transaction on the live database the automation
+    authority is re-checked, business tables are replaced (children deleted
+    first, parents inserted first, live column lists only), the approval is
+    consumed and the restore is audited. Any failure rolls everything back."""
+    from .ledger import op_hash
     path = Path(path)
     staged = stage_copy(ledger, path)
-    merged = staged.with_name(staged.stem + "-merged.db")
+    attached = False
     try:
         check = verify_backup(staged, expected_sha=_manifest_sha(path), name=path.name)
         if not check["ok"]:
@@ -221,23 +224,49 @@ def restore_backup(ledger, path, approval_id: int | None = None) -> dict:
         params = {"file": path.name, "sha256": check["sha256"]}
         appr = ledger._authorize("backup:write", "backup.restore", params, True, approval_id)
         safety = create_backup(ledger, reason="pre-restore")
-        for _attempt in range(5):
-            marker = _live_marker(ledger)
-            _build_merged(ledger, staged, merged, appr, check, safety["file"], path.name)
-            if _live_marker(ledger) != marker:
-                continue  # tokens/approvals/audit changed meanwhile: rebuild
-            src = sqlite3.connect(f"file:{merged.as_posix()}?mode=ro", uri=True)
-            try:
-                src.backup(ledger.conn)  # one step: approval, audit and data together
-            finally:
-                src.close()
-            break
-        else:
-            raise AppError("err_restore_busy")
-        db.migrate(ledger.conn)
-        ledger.instance_id = ledger._ensure_instance()
+        conn = ledger.conn
+        conn.execute("PRAGMA trusted_schema = OFF")
+        conn.execute("ATTACH DATABASE ? AS src", (str(staged),))
+        attached = True
+        cols = _validate_source_schema(conn)
+        with db.transaction(conn):
+            _recheck_authority(ledger, appr, op_hash("backup.restore", params))
+            thresholds = {r[0]: r[1] for r in conn.execute(
+                "SELECT code, approval_threshold_minor FROM main.currencies")}
+            for t in reversed(RESTORE_TABLES):
+                conn.execute(f"DELETE FROM main.{t}")
+            for t in RESTORE_TABLES:
+                cl = ", ".join(cols[t])
+                conn.execute(f"INSERT INTO main.{t}({cl}) SELECT {cl} FROM src.{t}")
+            # live thresholds win; currencies only in the backup get a safe default
+            for code, in conn.execute("SELECT code FROM main.currencies").fetchall():
+                thr = thresholds[code] if code in thresholds else RECOVERED_CURRENCY_THRESHOLD
+                conn.execute("UPDATE main.currencies SET approval_threshold_minor=? "
+                             "WHERE code=?", (thr, code))
+            bad = conn.execute("PRAGMA main.foreign_key_check").fetchall()
+            if bad:
+                raise AppError("err_backup_invalid", file=path.name, reason="foreign_keys")
+            base = ledger.get_setting("base_currency")
+            if not conn.execute("SELECT 1 FROM main.currencies WHERE code=?",
+                                (base,)).fetchone():
+                raise AppError("err_backup_invalid", file=path.name,
+                               reason=f"missing base currency {base}")
+            # secrets live in this computer's vault: reflect what is really there
+            for cid, uid in conn.execute("SELECT id, uid FROM main.credentials").fetchall():
+                has = ledger.secrets.get(ledger._secret_key(uid)) is not None
+                conn.execute("UPDATE main.credentials SET has_secret=? WHERE id=?",
+                             (int(has), cid))
+            ledger._audit("backup.restore", "backup", path.name,
+                          {"sha256": check["sha256"], "safety_backup": safety["file"],
+                           "restored_tables": list(RESTORE_TABLES),
+                           "kept_from_live": list(PRESERVED)}, appr)
     finally:
-        cleanup(staged, merged)
+        if attached:
+            try:
+                ledger.conn.execute("DETACH DATABASE src")
+            except sqlite3.Error:
+                pass
+        cleanup(staged)
     return {"restored": path.name, "safety_backup": safety["file"], "counts": check["counts"]}
 
 

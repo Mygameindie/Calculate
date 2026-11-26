@@ -91,10 +91,14 @@ Sync file format: `[{"external_id": "kbank-1", "name": "KBank", "type": "bank",
 - Every change is written to the audit log in the same SQLite transaction, with actor and
   approval id. The log is append-only (database triggers) and hash-chained (Audit Log >
   Verify integrity, or `audit verify`).
-- **Restore** replaces business records with the backup but keeps automation tokens,
-  approval requests and the audit log from the current database, so an old backup cannot
-  bring back revoked tokens or used approvals, or rewrite history. The approval is
-  consumed and the restore audited in the same database copy that replaces the live data.
+- **Restore** replaces business records (accounts, categories, currencies, rates,
+  transactions, budgets, subscriptions, assets, credential metadata, report schedules) in
+  one write transaction on the live database. Settings (including owner confirmation and
+  approval expiry), automation tokens, approval requests, the audit log and internal data
+  are always kept from the live database. Live currency approval thresholds are kept;
+  a currency that only exists in the backup gets threshold 0 (every automation transaction
+  needs approval) until you set one. Automation authority is re-checked, the approval
+  consumed and the restore audited inside that same transaction; any failure rolls back.
 - Restore and import read the chosen file once into a private staging copy; the SHA-256 the
   approval is bound to and the data applied come from that copy.
 

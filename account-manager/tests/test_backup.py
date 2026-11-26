@@ -143,3 +143,116 @@ def test_automation_restore_consumes_approval_atomically(ledger):
     assert entry["actor_type"] == "automation"
     with pytest.raises(PermissionDenied):
         backup.restore_backup(bot, b["path"], approval_id=rid)
+
+
+def test_stale_backup_cannot_weaken_live_security_settings(ledger, thb_account):
+    from accountmanager.errors import ApprovalRequired
+    ledger.set_setting("cli_owner_confirm", False)
+    ledger.set_setting("approval_expiry_hours", 500)
+    xau = ledger.create("currencies", {"code": "XAU", "name": "Gold", "decimals": 4})
+    b = backup.create_backup(ledger)       # stale: confirmation off, XAU without threshold
+    ledger.set_setting("cli_owner_confirm", True)
+    ledger.set_setting("approval_expiry_hours", 2)
+    thb = ledger.list("currencies", filters={"code": "THB"})[0]["id"]
+    ledger.update("currencies", thb, {"approval_threshold": "100"})
+    ledger.delete("currencies", xau)
+    backup.restore_backup(ledger, b["path"])
+    assert ledger.get_setting("cli_owner_confirm") is True
+    assert ledger.get_setting("approval_expiry_hours") == 2
+    cur = ledger.currency_map()
+    assert cur["THB"]["approval_threshold_minor"] == 10000      # live threshold kept
+    assert cur["XAU"]["approval_threshold_minor"] == 0          # recovered code: safe default
+    from conftest import make_bot
+    bot, _ = make_bot(ledger, ["accounts:write", "transactions:write"])
+    acc = ledger.create("accounts", {"name": "Gold", "type": "investment", "currency": "XAU"})
+    with pytest.raises(ApprovalRequired):
+        bot.create("transactions", {"kind": "income", "date": "2026-01-01",
+                                    "account_id": acc, "amount": "0.0001"})
+
+
+def test_restore_failure_rolls_back_everything(ledger, thb_account, monkeypatch):
+    from conftest import make_bot
+    from accountmanager.errors import ApprovalRequired
+    from accountmanager.ledger import Ledger
+    bot, _ = make_bot(ledger, ["backup:write"])
+    b = backup.create_backup(ledger)
+    ledger.create("accounts", {"name": "After", "type": "cash", "currency": "THB"})
+    with pytest.raises(ApprovalRequired) as e:
+        backup.restore_backup(bot, b["path"])
+    rid = e.value.request_id
+    ledger.decide_approval(rid, True)
+    n_audit = len(ledger.audit_log())
+    original = Ledger._audit
+
+    def failing(self, action, *a, **kw):
+        if action == "backup.restore":
+            raise RuntimeError("induced failure")
+        return original(self, action, *a, **kw)
+    monkeypatch.setattr(Ledger, "_audit", failing)
+    with pytest.raises(RuntimeError):
+        backup.restore_backup(bot, b["path"], approval_id=rid)
+    monkeypatch.setattr(Ledger, "_audit", original)
+    assert sorted(a["name"] for a in ledger.list("accounts")) == ["After", "Main THB"]
+    assert ledger.get_approval(rid)["status"] == "approved"     # not consumed
+    assert not [r for r in ledger.audit_log()[: len(ledger.audit_log()) - n_audit]
+                if r["action"] == "backup.restore"]
+    assert ledger.verify_audit()["ok"]
+    backup.restore_backup(bot, b["path"], approval_id=rid)     # still usable once
+    assert [a["name"] for a in ledger.list("accounts")] == ["Main THB"]
+
+
+def test_revocation_before_write_transaction_blocks_restore(ledger, thb_account, monkeypatch,
+                                                           secrets):
+    from conftest import make_bot
+    from accountmanager.errors import ApprovalRequired, PermissionDenied
+    bot, tok = make_bot(ledger, ["backup:write"])
+    b = backup.create_backup(ledger)
+    ledger.create("accounts", {"name": "After", "type": "cash", "currency": "THB"})
+    with pytest.raises(ApprovalRequired) as e:
+        backup.restore_backup(bot, b["path"])
+    rid = e.value.request_id
+    ledger.decide_approval(rid, True)
+    original = backup.create_backup
+
+    def backup_then_revoke(led, *a, **kw):
+        res = original(led, *a, **kw)
+        ledger.revoke_token(tok["id"])     # owner revokes on another connection meanwhile
+        return res
+    monkeypatch.setattr(backup, "create_backup", backup_then_revoke)
+    with pytest.raises(PermissionDenied):
+        backup.restore_backup(bot, b["path"], approval_id=rid)
+    assert sorted(a["name"] for a in ledger.list("accounts")) == ["After", "Main THB"]
+
+
+def test_concurrent_security_write_is_not_lost(ledger, thb_account, secrets):
+    import threading
+    import time
+    from conftest import make_bot
+    from accountmanager.ledger import Ledger
+    from accountmanager.errors import PermissionDenied
+    _, tok = make_bot(ledger, ["accounts:read"])
+    b = backup.create_backup(ledger)
+    other = Ledger(ledger.paths, secret_store=secrets)
+    other.conn.execute("BEGIN IMMEDIATE")        # another writer holds the lock
+    result = {}
+
+    def do_restore():
+        try:
+            result["res"] = backup.restore_backup(ledger, b["path"])
+        except Exception as exc:  # noqa: BLE001
+            result["err"] = exc
+    th = threading.Thread(target=do_restore)
+    th.start()
+    time.sleep(0.5)
+    other.conn.execute("UPDATE automation_tokens SET revoked_at='2026-01-01T00:00:00+07:00' "
+                       "WHERE id=?", (tok["id"],))
+    other._audit("token.revoke", "automation_tokens", tok["id"], {"name": "test-bot"})
+    other.conn.execute("COMMIT")
+    th.join(30)
+    assert "err" not in result, result.get("err")
+    with pytest.raises(PermissionDenied):
+        ledger.authenticate(tok["token"])
+    actions = [r["action"] for r in ledger.audit_log()]
+    assert actions[0] == "backup.restore" and "token.revoke" in actions
+    assert ledger.verify_audit()["ok"]
+    other.close()
