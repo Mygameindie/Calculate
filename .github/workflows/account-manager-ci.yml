@@ -1,0 +1,55 @@
+name: Account Manager CI
+
+on:
+  push:
+    paths:
+      - "account-manager/**"
+      - ".github/workflows/account-manager-*.yml"
+  pull_request:
+    paths:
+      - "account-manager/**"
+      - ".github/workflows/account-manager-*.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: am-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: account-manager
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: account-manager/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run tests (core, CLI, GUI)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q --cov=accountmanager --cov-report=term
+      - name: Build Windows executables
+        run: python tools/build.py
+      - name: Packaged launch smoke test
+        run: python tools/build.py --smoke-only
+      - name: Checksums
+        shell: pwsh
+        run: Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AccountManager-${{ github.sha }}
+          path: |
+            account-manager/dist/AccountManager.exe
+            account-manager/dist/AccountManagerCLI.exe
+            account-manager/dist/SHA256SUMS.txt
+          retention-days: 14

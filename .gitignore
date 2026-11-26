@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Build output
+account-manager/build/
+account-manager/dist/
+*.spec
+
+# Never commit data, databases, backups, exports or secrets
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+account-manager/data/
+.env
+*.pem
+*.key

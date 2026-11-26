@@ -1,0 +1,87 @@
+name: Account Manager Release
+
+# Publishing is deliberate: it only runs when started by hand, the typed
+# confirmation must equal the version in accountmanager/version.py, and the
+# publish job uses the "account-manager-release" environment, which can require
+# a reviewer's approval before it runs (Settings > Environments).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (must match accountmanager/version.py), e.g. 1.0.1"
+        required: true
+      confirm:
+        description: "Type the version again to confirm publishing"
+        required: true
+      prerelease:
+        description: "Mark as pre-release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: account-manager
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check inputs
+        shell: pwsh
+        run: |
+          $v = "${{ inputs.version }}"
+          if ($v -ne "${{ inputs.confirm }}") { throw "Confirmation does not match version" }
+          $code = python -c "import sys; sys.path.insert(0,'.'); from accountmanager.version import __version__; print(__version__)"
+          if ($code.Trim() -ne $v) { throw "version.py is $code, not $v" }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: account-manager/requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+      - name: Build and packaged smoke test
+        run: python tools/build.py --smoke
+      - name: Checksums
+        shell: pwsh
+        run: Get-FileHash dist\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            account-manager/dist/AccountManager.exe
+            account-manager/dist/AccountManagerCLI.exe
+            account-manager/dist/SHA256SUMS.txt
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: account-manager-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release-files
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: account-manager-v${{ inputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists" >&2; exit 1
+          fi
+          flags=""
+          if [ "${{ inputs.prerelease }}" = "true" ]; then flags="--prerelease"; fi
+          gh release create "$TAG" release-files/* --target "$GITHUB_SHA" \
+            --title "Account Manager ${{ inputs.version }}" \
+            --notes-file account-manager/RELEASE_NOTES.md $flags
