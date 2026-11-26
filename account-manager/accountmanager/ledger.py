@@ -158,15 +158,16 @@ class Ledger:
 
     # ------------------------------------------------------------------ audit
     def _audit(self, action: str, entity: str, entity_id, details: dict,
-               approval_id: int | None = None) -> None:
+               approval_id: int | None = None, conn: sqlite3.Connection | None = None) -> None:
+        conn = conn or self.conn
         ts = now_iso()
-        prev = self.conn.execute("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
-        prev_hash = prev["hash"] if prev else GENESIS
+        prev = conn.execute("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1").fetchone()
+        prev_hash = prev[0] if prev else GENESIS
         a = self.actor
         det = json.dumps(details, ensure_ascii=False, sort_keys=True, default=str)
         h = self._audit_hash(ts, a.type, a.id, a.name, action, entity, str(entity_id or ""),
                              det, approval_id, prev_hash)
-        self.conn.execute(
+        conn.execute(
             "INSERT INTO audit_log(ts,actor_type,actor_id,actor_name,action,entity,entity_id,"
             "details,approval_id,prev_hash,hash) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (ts, a.type, a.id, a.name, action, entity, str(entity_id or ""), det,

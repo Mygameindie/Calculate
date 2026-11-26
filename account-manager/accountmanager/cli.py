@@ -182,7 +182,7 @@ def run(argv: list[str] | None = None, stdout=None, stdin=None) -> int:
         led = Ledger.open(args.data_dir, token=token)
         lang = lang or led.get_setting("language")
         set_language(lang)
-        if led.actor.is_owner and command_key(args) in OWNER_CONFIRM and \
+        if led.actor.is_owner and needs_owner_confirm(args) and \
                 led.get_setting("cli_owner_confirm"):
             from .i18n import tr
             if not confirm_owner(tr("cli_confirm_title"),
@@ -214,12 +214,16 @@ def _emit(stdout, obj) -> None:
     stdout.flush()
 
 
-# Commands that change data. Run without a token (owner identity) they need a
-# human click on a Windows confirmation dialog, so an unattended process that
-# simply omits --token cannot act as the owner.
-OWNER_CONFIRM = {"create", "update", "delete", "record", "pay-subscription", "sync",
-                 "import", "tokens:create",
-                 "tokens:revoke", "settings:set", "backup:restore"}
+# Without a token the caller acts as the owner. Every such command - reads
+# included - needs a human click on a Windows confirmation dialog, so an
+# unattended process that simply omits --token cannot read or change data as
+# the owner. Exceptions: harmless metadata, and approval decisions, which always
+# show their own dialog with the exact operation.
+OWNER_CONFIRM_EXEMPT = {"info", "tokens:scopes", "approvals:approve", "approvals:deny"}
+
+
+def needs_owner_confirm(args) -> bool:
+    return command_key(args) not in OWNER_CONFIRM_EXEMPT
 
 
 def command_key(args) -> str:

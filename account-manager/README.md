@@ -77,8 +77,10 @@ Sync file format: `[{"external_id": "kbank-1", "name": "KBank", "type": "bank",
 "currency": "THB", "reported_balance": "1500.00"}]`.
 
 ### Permission model
-- **Owner**: the Windows user running the app. Tokenless CLI writes require a click on a
-  Windows confirmation dialog (setting: Settings > General).
+- **Owner**: the Windows user running the app. Every tokenless CLI command (reads included,
+  except `info` and `tokens scopes`) requires a click on a Windows confirmation dialog
+  showing the command (setting: Settings > General). Approval decisions always show their
+  own dialog with the exact operation.
 - **Automation**: a token with scopes (`AccountManagerCLI.exe tokens scopes`). Tokens are
   stored as SHA-256 hashes. Tokens can never manage tokens, decide approvals, or read
   credential secrets.
@@ -89,6 +91,12 @@ Sync file format: `[{"external_id": "kbank-1", "name": "KBank", "type": "bank",
 - Every change is written to the audit log in the same SQLite transaction, with actor and
   approval id. The log is append-only (database triggers) and hash-chained (Audit Log >
   Verify integrity, or `audit verify`).
+- **Restore** replaces business records with the backup but keeps automation tokens,
+  approval requests and the audit log from the current database, so an old backup cannot
+  bring back revoked tokens or used approvals, or rewrite history. The approval is
+  consumed and the restore audited in the same database copy that replaces the live data.
+- Restore and import read the chosen file once into a private staging copy; the SHA-256 the
+  approval is bound to and the data applied come from that copy.
 
 ## Build from source
 
@@ -112,10 +120,12 @@ to both languages in `i18n_catalog.py` (a test enforces this).
 - `account-manager-ci.yml`: on every push/PR touching the app, runs all tests on Windows,
   builds both executables, launches them in a packaged smoke test and uploads them as
   artifacts.
-- `account-manager-release.yml`: manual only. Enter the version twice (it must match
-  `accountmanager/version.py`); tests, build and smoke test run, then the publish job waits
-  for approval on the `account-manager-release` environment and creates the release
-  `account-manager-v<version>` with the executables and checksums.
+- `account-manager-release.yml`: manual only, from the default branch. Enter the version
+  twice; it must look like `1.2.3`, match exactly, and match `accountmanager/version.py`.
+  Inputs are passed as environment variables, never pasted into scripts. Tests, build and
+  packaged smoke test run, then the publish job (environment `account-manager-release`)
+  creates the release `account-manager-v<version>` with the executables and checksums. The
+  owner can add required reviewers to that environment for an extra approval step.
 
 To release a new version: bump `accountmanager/version.py`, update `RELEASE_NOTES.md`,
 push, then run the release workflow.

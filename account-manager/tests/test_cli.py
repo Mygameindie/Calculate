@@ -136,3 +136,28 @@ def test_cli_backup_sync_report_export_import(run, tmp_path):
     assert code == 5
     code, out = run("tokens", "scopes")
     assert "transactions:write" in out["result"]
+
+
+def test_tokenless_reads_need_owner_confirmation(run):
+    run.answer["value"] = False
+    for args in (["list", "accounts"], ["summary"], ["audit", "list"], ["tokens", "list"],
+                 ["backup", "create"], ["export", "--format", "json", "--out", "x.json"],
+                 ["settings", "get"]):
+        code, out = run(*args)
+        assert code == 2 and out["error"]["code"] == "err_owner_confirm_declined", args
+    code, out = run("info")
+    assert code == 0
+    code, out = run("tokens", "scopes")
+    assert code == 0
+
+
+def test_release_workflow_does_not_interpolate_inputs_into_scripts():
+    from pathlib import Path
+    wf = Path(__file__).resolve().parents[2] / ".github" / "workflows" / \
+        "account-manager-release.yml"
+    text = wf.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if "${{" in line and "inputs." in line:
+            assert line.strip().startswith(("AM_VERSION:", "AM_CONFIRM:", "AM_PRERELEASE:")), line
+    assert "^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$" in text
+    assert "default_branch" in text

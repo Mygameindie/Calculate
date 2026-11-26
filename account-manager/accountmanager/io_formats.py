@@ -218,16 +218,33 @@ def _find_existing(ledger, entity: str, row: dict):
 
 def import_data(ledger, path, fmt: str, entity: str | None = None,
                 approval_id: int | None = None) -> dict:
-    """Create or update records from a file. Restricted for automation."""
+    """Create or update records from a file. Restricted for automation.
+
+    The file is read once into a private staging copy; the hash that the
+    approval is bound to and the rows that are imported come from that copy."""
+    from .backup import cleanup, stage_copy
     fmt = _check_format(fmt)
     path = Path(path)
-    data = read_file(path, fmt, entity)
+    if fmt == "csv" and not entity and path.stem.lower() in ENTITIES:
+        entity = path.stem.lower()
+    staged = stage_copy(ledger, path)
+    try:
+        return _import_staged(ledger, staged, path.name, fmt, entity, approval_id)
+    finally:
+        cleanup(staged)
+
+
+def _import_staged(ledger, staged: Path, name: str, fmt: str, entity: str | None,
+                   approval_id: int | None) -> dict:
+    if not ledger.actor.is_owner and not ledger.actor.has("import:write"):
+        raise PermissionDenied("err_scope_missing", scope="import:write")
+    raw_bytes = staged.read_bytes()
+    sha = hashlib.sha256(raw_bytes).hexdigest()
+    data = read_file(staged, fmt, entity)
     for e in data:
         if e not in ENTITIES:
             raise ValidationError("err_entity_unknown", entity=e)
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    if not ledger.actor.is_owner and not ledger.actor.has("import:write"):
-        raise PermissionDenied("err_scope_missing", scope="import:write")
+    path = Path(name)  # original file name, used in the approval and the audit log
     params = {"file": path.name, "sha256": sha, "format": fmt, "entity": entity or ""}
     appr = ledger._authorize("import:write", "data.import", params, True, approval_id)
     summary = {}

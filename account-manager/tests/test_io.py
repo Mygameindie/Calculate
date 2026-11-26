@@ -136,3 +136,25 @@ def test_unknown_format_and_missing_entity(ledger, tmp_path):
     with pytest.raises(AppError) as e:
         io_formats.import_data(ledger, p, "csv")
     assert e.value.key == "err_import_entity_needed"
+
+
+def test_import_uses_the_hashed_bytes(ledger, tmp_path, monkeypatch):
+    """The rows imported are exactly the bytes the approval hash was taken from."""
+    from accountmanager.ledger import Ledger
+    p = tmp_path / "acc.json"
+    p.write_text('[{"name": "Good", "type": "bank", "currency": "THB"}]', encoding="utf-8")
+    original = Ledger._authorize
+
+    def swap_then_authorize(self, *a, **kw):
+        p.write_text('[{"name": "Evil", "type": "bank", "currency": "THB"}]', encoding="utf-8")
+        return original(self, *a, **kw)
+    monkeypatch.setattr(Ledger, "_authorize", swap_then_authorize)
+    io_formats.import_data(ledger, p, "json", "accounts")
+    assert [a["name"] for a in ledger.list("accounts")] == ["Good"]
+
+
+def test_csv_entity_from_original_file_name(ledger, tmp_path):
+    p = tmp_path / "accounts.csv"
+    p.write_text("name,type,currency\nFromCsv,bank,THB\n", encoding="utf-8")
+    io_formats.import_data(ledger, p, "csv")
+    assert [a["name"] for a in ledger.list("accounts")] == ["FromCsv"]

@@ -68,3 +68,78 @@ def test_auto_backup_and_retention(ledger):
     ledger.set_setting("auto_backup_enabled", False)
     ledger.set_setting("last_backup_at", "", _internal=True)
     assert backup.run_auto_backup(ledger) is None
+
+
+def test_restore_preserves_tokens_approvals_and_audit(ledger, thb_account):
+    """An old backup must not resurrect revoked tokens, re-open used approvals,
+    drop newer tokens, or rewrite the audit log."""
+    from conftest import make_bot
+    from accountmanager.errors import ApprovalRequired, PermissionDenied
+    old_bot, old_tok = make_bot(ledger, ["accounts:write", "accounts:read"])
+    with pytest.raises(ApprovalRequired) as e:
+        old_bot.delete("accounts", thb_account)
+    rid = e.value.request_id
+    ledger.decide_approval(rid, True)
+    b = backup.create_backup(ledger)            # backup holds: token active, approval approved
+    # after the backup: approval used, token revoked, new token, more history
+    extra = ledger.create("accounts", {"name": "Temp", "type": "cash", "currency": "THB"})
+    old_bot.delete("accounts", thb_account, approval_id=rid)
+    ledger.revoke_token(old_tok["id"])
+    new_bot, new_tok = make_bot(ledger, ["accounts:read"])
+    audit_before = [dict(r) for r in ledger.conn.execute("SELECT * FROM audit_log ORDER BY id")]
+    backup.restore_backup(ledger, b["path"])
+    # business data comes from the backup
+    names = sorted(a["name"] for a in ledger.list("accounts"))
+    assert names == ["Main THB"] and extra not in [a["id"] for a in ledger.list("accounts")]
+    # security state comes from the current database
+    assert ledger.get_approval(rid)["status"] == "consumed"
+    with pytest.raises(PermissionDenied):
+        ledger.authenticate(old_tok["token"])
+    assert ledger.authenticate(new_tok["token"]).name == "test-bot"
+    with pytest.raises(PermissionDenied):
+        old_bot.delete("accounts", thb_account, approval_id=rid)
+    # audit history kept verbatim, restore appended, chain intact
+    audit_after = [dict(r) for r in ledger.conn.execute("SELECT * FROM audit_log ORDER BY id")]
+    assert audit_after[:len(audit_before)] == audit_before
+    assert audit_after[-1]["action"] == "backup.restore"
+    assert ledger.verify_audit()["ok"]
+    # append-only triggers are back
+    import sqlite3
+    with pytest.raises(sqlite3.DatabaseError):
+        ledger.conn.execute("DELETE FROM audit_log")
+
+
+def test_restore_uses_the_verified_bytes(ledger, thb_account, monkeypatch):
+    """Swapping the file after it was checked must not change what is restored."""
+    from accountmanager.ledger import Ledger
+    good = backup.create_backup(ledger)
+    ledger.create("accounts", {"name": "Evil", "type": "cash", "currency": "THB"})
+    evil = backup.create_backup(ledger)
+    ledger.create("accounts", {"name": "Now", "type": "cash", "currency": "THB"})
+    original = Ledger._authorize
+
+    def swap_then_authorize(self, *a, **kw):
+        Path(good["path"]).write_bytes(Path(evil["path"]).read_bytes())
+        return original(self, *a, **kw)
+    monkeypatch.setattr(Ledger, "_authorize", swap_then_authorize)
+    backup.restore_backup(ledger, good["path"])
+    assert [a["name"] for a in ledger.list("accounts")] == ["Main THB"]
+    assert not list((Path(ledger.paths.root) / "staging").glob("*"))   # staging cleaned
+
+
+def test_automation_restore_consumes_approval_atomically(ledger):
+    from conftest import make_bot
+    from accountmanager.errors import ApprovalRequired, PermissionDenied
+    bot, _ = make_bot(ledger, ["backup:write"])
+    b = backup.create_backup(ledger)
+    with pytest.raises(ApprovalRequired) as e:
+        backup.restore_backup(bot, b["path"])
+    rid = e.value.request_id
+    ledger.decide_approval(rid, True)
+    backup.restore_backup(bot, b["path"], approval_id=rid)
+    assert ledger.get_approval(rid)["status"] == "consumed"
+    entry = ledger.audit_log(entity="backup")[0]
+    assert entry["action"] == "backup.restore" and entry["approval_id"] == rid
+    assert entry["actor_type"] == "automation"
+    with pytest.raises(PermissionDenied):
+        backup.restore_backup(bot, b["path"], approval_id=rid)

@@ -89,8 +89,9 @@ EN = {
     "dlg_new_title": "New {entity}", "dlg_edit_title": "Edit {entity}",
     "confirm_delete": "Delete this {entity}: \"{name}\"?\nThis cannot be undone (a backup is "
                       "recommended).",
-    "confirm_restore": "Restore backup \"{file}\"?\nAll current data will be replaced. A safety "
-                       "backup of the current data is taken first.",
+    "confirm_restore": "Restore backup \"{file}\"?\nAll current records will be replaced. Automation "
+                       "tokens, approvals and the audit log are kept from the current data. A "
+                       "safety backup of the current data is taken first.",
     "confirm_import": "Import \"{file}\"?\nMatching records are updated and new ones created. "
                       "If any row is invalid nothing is imported.",
     "confirm_record_payment": "Record payment for \"{name}\" ({amount}) due {date}?\nAn expense "
@@ -175,7 +176,7 @@ EN = {
     "approval_confirm_text": "{verb} request #{id} from \"{requester}\"?\n\nOperation: "
                              "{operation}\nDetails: {params}",
     "cli_confirm_title": "Account Manager - confirm command",
-    "cli_confirm_text": "A command-line program wants to change your accounting data as the "
+    "cli_confirm_text": "A command-line program wants to access your accounting data as the "
                         "owner (no automation token):\n\n{command}\n\nAllow it?",
     "cli_help": "Command line: {cli} --token <TOKEN> list transactions\n"
                 "Record: {cli} --token <TOKEN> record --set kind=expense --set date=2026-01-31 "
@@ -223,7 +224,7 @@ EN = {
     "set_backup_retention": "Automatic backups to keep",
     "set_clipboard": "Clear copied secrets after (seconds)",
     "set_approval_expiry": "Approval requests expire after (hours)",
-    "set_cli_confirm": "Ask me (Windows dialog) before command-line changes made without a "
+    "set_cli_confirm": "Ask me (Windows dialog) before any command-line access without a "
                        "token",
     "about_text": "Account Manager {version}\nData folder: {data}\nSecret vault: {vault}\n"
                   "Windows user: {user}",
@@ -302,6 +303,7 @@ EN = {
     "err_cli_unknown": "Unknown command {command}.",
     "err_cancelled": "Cancelled.",
     "err_housekeeping": "Automatic task failed: {detail}",
+    "err_restore_busy": "Restore stopped: tokens or approvals kept changing. Try again.",
 }
 
 TH = {
@@ -386,7 +388,8 @@ TH = {
     "dlg_info": "ข้อมูล", "dlg_error": "ข้อผิดพลาด", "dlg_confirm": "โปรดยืนยัน",
     "dlg_new_title": "เพิ่ม{entity}", "dlg_edit_title": "แก้ไข{entity}",
     "confirm_delete": "ลบ{entity} \"{name}\" ใช่หรือไม่?\nการลบย้อนกลับไม่ได้ (แนะนำให้สำรองข้อมูลก่อน)",
-    "confirm_restore": "กู้คืนข้อมูลสำรอง \"{file}\" ใช่หรือไม่?\nข้อมูลปัจจุบันทั้งหมดจะถูกแทนที่ "
+    "confirm_restore": "กู้คืนข้อมูลสำรอง \"{file}\" ใช่หรือไม่?\nรายการปัจจุบันทั้งหมดจะถูกแทนที่ "
+                       "ส่วนโทเค็นอัตโนมัติ การอนุมัติ และบันทึกการตรวจสอบจะคงไว้จากข้อมูลปัจจุบัน "
                        "ระบบจะสำรองข้อมูลปัจจุบันไว้ก่อน",
     "confirm_import": "นำเข้า \"{file}\" ใช่หรือไม่?\nรายการที่ตรงกันจะถูกอัปเดตและรายการใหม่จะถูกสร้าง "
                       "หากมีแถวใดไม่ถูกต้องจะไม่นำเข้าเลย",
@@ -460,7 +463,7 @@ TH = {
     "approval_confirm_text": "{verb}คำขอ #{id} จาก \"{requester}\" ใช่หรือไม่?\n\nการดำเนินการ: "
                              "{operation}\nรายละเอียด: {params}",
     "cli_confirm_title": "Account Manager - ยืนยันคำสั่ง",
-    "cli_confirm_text": "โปรแกรม command line ต้องการแก้ไขข้อมูลบัญชีของคุณในฐานะเจ้าของ "
+    "cli_confirm_text": "โปรแกรม command line ต้องการเข้าถึงข้อมูลบัญชีของคุณในฐานะเจ้าของ "
                         "(ไม่มีโทเค็นอัตโนมัติ):\n\n{command}\n\nอนุญาตหรือไม่?",
     "cli_help": "Command line: {cli} --token <TOKEN> list transactions\n"
                 "บันทึก: {cli} --token <TOKEN> record --set kind=expense --set date=2026-01-31 "
@@ -506,7 +509,7 @@ TH = {
     "set_backup_retention": "จำนวนข้อมูลสำรองอัตโนมัติที่เก็บไว้",
     "set_clipboard": "ล้างรหัสลับที่คัดลอกหลังจาก (วินาที)",
     "set_approval_expiry": "คำขออนุมัติหมดอายุหลังจาก (ชั่วโมง)",
-    "set_cli_confirm": "ถามฉัน (กล่องข้อความ Windows) ก่อนที่ command line จะแก้ไขข้อมูลโดยไม่มีโทเค็น",
+    "set_cli_confirm": "ถามฉัน (กล่องข้อความ Windows) ก่อนที่ command line จะเข้าถึงข้อมูลโดยไม่มีโทเค็น",
     "about_text": "Account Manager {version}\nโฟลเดอร์ข้อมูล: {data}\nที่เก็บรหัสลับ: {vault}\n"
                   "ผู้ใช้ Windows: {user}",
     "see_log": "รายละเอียดถูกบันทึกไว้ที่ {path}",
@@ -578,4 +581,5 @@ TH = {
     "err_cli_unknown": "ไม่รู้จักคำสั่ง {command}",
     "err_cancelled": "ยกเลิกแล้ว",
     "err_housekeeping": "งานอัตโนมัติล้มเหลว: {detail}",
+    "err_restore_busy": "หยุดการกู้คืน: โทเค็นหรือการอนุมัติเปลี่ยนแปลงอยู่ตลอด โปรดลองอีกครั้ง",
 }

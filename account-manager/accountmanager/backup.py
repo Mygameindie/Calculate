@@ -1,12 +1,20 @@
 """Backups use SQLite's online backup API, are verified with an integrity
 check and a SHA-256 manifest, and restoring always takes a safety backup of
-the current data first."""
+the current data first.
+
+Restore keeps security state from the *current* database: automation tokens,
+approval requests and the audit log are never taken from the backup, so an old
+file cannot resurrect revoked tokens, re-open used approvals or rewrite
+history. Files are read exactly once into a private staging copy; hashing,
+validation, approval and the restore itself all use that copy.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import sqlite3
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,6 +24,7 @@ from .errors import AppError, PermissionDenied, ValidationError
 from .version import __version__
 
 REQUIRED_TABLES = {"meta", "settings", "currencies", "accounts", "transactions", "audit_log"}
+PRESERVED_TABLES = ("automation_tokens", "approval_requests", "audit_log")
 
 
 def _sha256(path: Path) -> str:
@@ -79,19 +88,48 @@ def list_backups(ledger) -> list[dict]:
     return out
 
 
-def verify_backup(path) -> dict:
+def _manifest_sha(path: Path) -> str | None:
+    m = Path(path).with_suffix(".json")
+    if not m.exists():
+        return None
+    try:
+        return json.loads(m.read_text(encoding="utf-8")).get("sha256")
+    except ValueError:
+        return None
+
+
+def stage_copy(ledger, path) -> Path:
+    """Read a file's bytes exactly once into a private staging copy."""
+    path = Path(path)
+    if not path.is_file():
+        raise ValidationError("err_file_missing", file=str(path))
+    staging = Path(ledger.paths.root) / "staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    staged = staging / f"{uuid.uuid4().hex}{path.suffix.lower()}"
+    staged.write_bytes(path.read_bytes())
+    return staged
+
+
+def cleanup(*paths: Path) -> None:
+    for p in paths:
+        for f in (Path(p), Path(f"{p}-wal"), Path(f"{p}-shm"), Path(f"{p}-journal")):
+            try:
+                f.unlink()
+            except (FileNotFoundError, PermissionError):
+                pass
+
+
+def verify_backup(path, expected_sha: str | None = None, name: str | None = None) -> dict:
     path = Path(path)
     if not path.exists():
         raise ValidationError("err_file_missing", file=str(path))
-    result = {"file": path.name, "ok": False, "sha256": _sha256(path), "manifest": False}
-    m = path.with_suffix(".json")
-    if m.exists():
-        try:
-            man = json.loads(m.read_text(encoding="utf-8"))
-        except ValueError:
-            man = {}
+    result = {"file": name or path.name, "ok": False, "sha256": _sha256(path),
+              "manifest": False}
+    if expected_sha is None:
+        expected_sha = _manifest_sha(path)
+    if expected_sha:
         result["manifest"] = True
-        if man.get("sha256") and man["sha256"] != result["sha256"]:
+        if expected_sha != result["sha256"]:
             result["error"] = "checksum_mismatch"
             return result
     try:
@@ -120,38 +158,92 @@ def verify_backup(path) -> dict:
     return result
 
 
+def _live_marker(ledger) -> tuple:
+    c = ledger.conn
+    return (c.execute("SELECT COALESCE(MAX(id),0) FROM audit_log").fetchone()[0],
+            tuple(tuple(r) for r in c.execute(
+                "SELECT id, status FROM approval_requests ORDER BY id")),
+            tuple(tuple(r) for r in c.execute(
+                "SELECT id, revoked_at FROM automation_tokens ORDER BY id")))
+
+
+def _build_merged(ledger, staged: Path, merged: Path, appr: int | None, check: dict,
+                  safety_file: str, source_name: str) -> None:
+    """Build the database that will replace the live one: business data from the
+    backup, security tables and audit log from the live database, the approval
+    consumed and the restore audited - in one transaction on the copy."""
+    merged.write_bytes(staged.read_bytes())
+    m = sqlite3.connect(str(merged), isolation_level=None)
+    m.row_factory = sqlite3.Row
+    try:
+        m.execute("PRAGMA journal_mode=DELETE")
+        db.migrate(m)
+        m.execute("ATTACH DATABASE ? AS live", (str(ledger.paths.database),))
+        m.execute("BEGIN IMMEDIATE")
+        m.execute("DROP TRIGGER IF EXISTS main.audit_no_update")
+        m.execute("DROP TRIGGER IF EXISTS main.audit_no_delete")
+        for t in ("approval_requests", "audit_log", "automation_tokens"):
+            m.execute(f"DELETE FROM main.{t}")
+        for t in ("automation_tokens", "approval_requests", "audit_log"):
+            cols = ", ".join(r[1] for r in m.execute(f"PRAGMA live.table_info({t})"))
+            m.execute(f"INSERT INTO main.{t}({cols}) SELECT {cols} FROM live.{t}")
+        m.execute("UPDATE main.meta SET value=(SELECT value FROM live.meta WHERE "
+                  "key='instance_id') WHERE key='instance_id'")
+        if appr:
+            cur = m.execute("UPDATE main.approval_requests SET status='consumed', "
+                            "consumed_at=? WHERE id=? AND status='approved'", (now_iso(), appr))
+            if cur.rowcount != 1:
+                raise PermissionDenied("err_approval_invalid", reason="already_used")
+        ledger._audit("backup.restore", "backup", source_name,
+                      {"sha256": check["sha256"], "safety_backup": safety_file,
+                       "preserved_from_current": list(PRESERVED_TABLES)}, appr, conn=m)
+        m.execute("COMMIT")
+        m.execute("DETACH DATABASE live")
+        db.migrate(m)  # re-creates the append-only audit triggers
+        if not db.integrity_ok(m):
+            raise AppError("err_backup_corrupt", file=merged.name)
+    except BaseException:
+        if m.in_transaction:
+            m.execute("ROLLBACK")
+        raise
+    finally:
+        m.close()
+
+
 def restore_backup(ledger, path, approval_id: int | None = None) -> dict:
     path = Path(path)
-    check = verify_backup(path)
-    if not check["ok"]:
-        raise AppError("err_backup_invalid", file=path.name, reason=check.get("error", ""))
-    params = {"file": path.name, "sha256": check["sha256"]}
-    appr = ledger._authorize("backup:write", "backup.restore", params, True, approval_id)
-    if appr:
-        with db.transaction(ledger.conn):
-            ledger._consume(appr)
-    safety = create_backup(ledger, reason="pre-restore")
-    src = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    staged = stage_copy(ledger, path)
+    merged = staged.with_name(staged.stem + "-merged.db")
     try:
-        src.backup(ledger.conn)
+        check = verify_backup(staged, expected_sha=_manifest_sha(path), name=path.name)
+        if not check["ok"]:
+            raise AppError("err_backup_invalid", file=path.name, reason=check.get("error", ""))
+        params = {"file": path.name, "sha256": check["sha256"]}
+        appr = ledger._authorize("backup:write", "backup.restore", params, True, approval_id)
+        safety = create_backup(ledger, reason="pre-restore")
+        for _attempt in range(5):
+            marker = _live_marker(ledger)
+            _build_merged(ledger, staged, merged, appr, check, safety["file"], path.name)
+            if _live_marker(ledger) != marker:
+                continue  # tokens/approvals/audit changed meanwhile: rebuild
+            src = sqlite3.connect(f"file:{merged.as_posix()}?mode=ro", uri=True)
+            try:
+                src.backup(ledger.conn)  # one step: approval, audit and data together
+            finally:
+                src.close()
+            break
+        else:
+            raise AppError("err_restore_busy")
+        db.migrate(ledger.conn)
+        ledger.instance_id = ledger._ensure_instance()
     finally:
-        src.close()
-    db.migrate(ledger.conn)
-    ledger.instance_id = ledger._ensure_instance()
-    with db.transaction(ledger.conn):
-        if appr:
-            ledger.conn.execute("UPDATE approval_requests SET status='consumed', consumed_at=? "
-                                "WHERE id=? AND status IN ('pending','approved')",
-                                (now_iso(), appr))
-        ledger._audit("backup.restore", "backup", path.name,
-                      {"sha256": check["sha256"], "safety_backup": safety["file"]}, appr)
+        cleanup(staged, merged)
     return {"restored": path.name, "safety_backup": safety["file"], "counts": check["counts"]}
 
 
 def prune_backups(ledger) -> list[str]:
     keep = int(ledger.get_setting("backup_retention") or 10)
-    autos = [p for p in sorted(Path(ledger.paths.backups).glob("AccountManager-*-auto.db"),
-                               reverse=True)]
+    autos = sorted(Path(ledger.paths.backups).glob("AccountManager-*-auto.db"), reverse=True)
     removed = []
     for p in autos[keep:]:
         for f in (p, p.with_suffix(".json")):
