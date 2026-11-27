@@ -13,8 +13,11 @@ from .. import backup, reports
 from ..i18n import set_language, tr
 from ..version import APP_DISPLAY_NAME, __version__
 from . import ui
+from .pages.business import (BizBackupPage, BizDashboardPage, BizReportsPage,
+                             BizSettingsPage, CommercePrefs, CustomersPage, HostingPage,
+                             OrdersPage, PaymentsPage, ProductsPage, SyncPage)
 from .pages.dashboard import DashboardPage
-from .pages.sales import SalesPage
+from .pages.sales import SalesPage, commerce_for
 from .pages.records import (AccountsPage, AssetsPage, BudgetsPage, CredentialsPage,
                             ExpensesPage, IncomePage, SubscriptionsPage, TransactionsPage)
 from .pages.tools import (AuditPage, AutomationPage, BackupPage, ImportExportPage, ReportsPage,
@@ -24,6 +27,10 @@ from .theme import colors, stylesheet
 log = logging.getLogger("accountmanager")
 
 PAGES = [("dashboard", DashboardPage, "◧"), ("sales", SalesPage, "฿"),
+         ("biz_dashboard", BizDashboardPage, "◩"), ("customers", CustomersPage, "☺"),
+         ("orders", OrdersPage, "☷"), ("products", ProductsPage, "▣"),
+         ("payments", PaymentsPage, "₿"), ("biz_reports", BizReportsPage, "▥"),
+         ("sync", SyncPage, "⟳"), ("server", HostingPage, "⌂"),
          ("accounts", AccountsPage, "▤"),
          ("income", IncomePage, "↘"), ("expenses", ExpensesPage, "↗"),
          ("transactions", TransactionsPage, "≡"), ("budgets", BudgetsPage, "◔"),
@@ -31,13 +38,28 @@ PAGES = [("dashboard", DashboardPage, "◧"), ("sales", SalesPage, "฿"),
          ("credentials", CredentialsPage, "⚿"), ("reports", ReportsPage, "▦"),
          ("audit", AuditPage, "✎"), ("automation", AutomationPage, "⚙"),
          ("backup", BackupPage, "⛁"), ("import_export", ImportExportPage, "⇅"),
-         ("settings", SettingsPage, "☰")]
+         ("settings", SettingsPage, "☰"), ("biz_settings", BizSettingsPage, "⚒"),
+         ("biz_backup", BizBackupPage, "⛃")]
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, ledger, icon: QIcon | None = None):
+    def __init__(self, ledger, icon: QIcon | None = None, legacy_secrets=None):
         super().__init__()
         self.ledger = ledger
+        # one commerce cache, sync client and sync controller for every page
+        self.settings = CommercePrefs(ledger)
+        self.store, self.client, self.sync = commerce_for(self)
+        self.sync.set_interval(int(self.settings.get("sync_minutes") or 0))
+        self.sync.finished.connect(self._synced)
+        from commerce import legacy
+        self.legacy_path = legacy.legacy_db()
+        self._legacy_secrets = legacy_secrets
+        try:
+            self.legacy_info = legacy.auto(self.store, self.settings.backups, self.legacy_path,
+                                           self._legacy_secrets_or_default(), ledger.secrets)
+        except Exception:  # noqa: BLE001 - never block startup; shown on the Sync page
+            log.exception("legacy Customer Manager cache check failed")
+            self.legacy_info = {"action": "error"}
         self.last_dialog = None
         self.pages: dict[str, QWidget] = {}
         self.dirty: set[str] = set()
@@ -58,6 +80,7 @@ class MainWindow(QMainWindow):
         self.housekeeping.timeout.connect(self.run_housekeeping)
         self.housekeeping.start()
         QTimer.singleShot(1500, self.run_housekeeping)
+        QTimer.singleShot(1000, self.sync.start)
 
     # ------------------------------------------------------------------ build
     def apply_preferences(self, rebuild: bool = False) -> None:
@@ -153,6 +176,48 @@ class MainWindow(QMainWindow):
                 self.dirty.add(k)
         self._version = self.ledger.data_version()
         self.update_badges()
+        if source is None and self.pages:      # e.g. after a sync: show it now
+            cur = self.current_key()
+            self.dirty.discard(cur)
+            self.pages[cur].refresh()
+        elif source is not None and self.store.counts().get("pending"):
+            self.sync.start()
+
+    # ---------------------------------------------------------------- commerce
+    @property
+    def legacy_secrets(self):
+        return self._legacy_secrets_or_default()
+
+    def _legacy_secrets_or_default(self):
+        if self._legacy_secrets is None:
+            from ..secrets_store import SecretStore
+            self._legacy_secrets = SecretStore("CustomerManager")
+        return self._legacy_secrets
+
+    def _synced(self, res, err) -> None:
+        if err:
+            self.status(err)
+        self.data_changed(None)
+
+    def show_orders(self, **filters):
+        page = self.go("orders")
+        page.set_filters(**filters)
+        return page
+
+    def rebuild(self) -> None:
+        self.apply_preferences(rebuild=True)
+
+    def backup_local(self, reason: str = "manual") -> dict:
+        from .pages.business import local_backup
+        return local_backup(self, reason)
+
+    def local_backups(self) -> list[dict]:
+        from .pages.business import local_backups
+        return local_backups(self)
+
+    def restore_local(self, man: dict) -> None:
+        from .pages.business import restore_local
+        restore_local(self, man)
 
     def refresh_all(self) -> None:
         self.dirty = set(self.pages)
@@ -233,6 +298,7 @@ class MainWindow(QMainWindow):
             b = backup.run_auto_backup(self.ledger)
             if b:
                 self.status(tr("msg_backup_created", file=b["file"]))
+            self._commerce_backup()
             done = reports.run_due_schedules(self.ledger)
             if done:
                 self.status(tr("schedules_ran", count=len(done)))
@@ -240,6 +306,15 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             log.exception("housekeeping failed")
             self.status(tr("err_housekeeping", detail=str(exc)))
+
+    def _commerce_backup(self) -> None:
+        from datetime import datetime, timedelta
+        hours = int(self.settings.get("backup_hours") or 0)
+        last = self.settings.get("last_backup_at")
+        if hours > 0 and not self.store.is_empty() and (
+                not last or datetime.now().astimezone() - datetime.fromisoformat(last)
+                >= timedelta(hours=hours)):
+            self.backup_local("auto")
 
     def closeEvent(self, event):  # noqa: N802
         try:

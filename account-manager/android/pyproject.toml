@@ -4,7 +4,7 @@
 [tool.briefcase]
 project_name = "Account Manager"
 bundle = "io.github.mygameindie"
-version = "1.1.0"
+version = "1.2.0"
 url = "https://github.com/Mygameindie/Calculate"
 license.file = "../../README.md"
 author = "Mygameindie"

@@ -95,8 +95,13 @@ def cmd_init(a, d: Path) -> int:
 
 def cmd_serve(a, d: Path) -> int:
     from .api import make_server
+    from .hosting import ServeLock, write_run_info
     from .tls import cert_fingerprint
     cfg = load_config(d)
+    lock = ServeLock(d)
+    if not lock.acquire():
+        print("Another server already runs for this data folder.", file=sys.stderr)
+        return 3
     (d / "logs").mkdir(parents=True, exist_ok=True)
     h = RotatingFileHandler(d / "logs" / "server.log", maxBytes=2_000_000, backupCount=5,
                             encoding="utf-8")
@@ -104,13 +109,15 @@ def cmd_serve(a, d: Path) -> int:
     lg = logging.getLogger("commerce_server")
     lg.setLevel(logging.INFO)
     lg.addHandler(h)
-    lg.addHandler(logging.StreamHandler())
+    if sys.stderr is not None:
+        lg.addHandler(logging.StreamHandler())
     svc = service_for(d, cfg)
     if svc.user_count() == 0:
         sys.exit("No users yet: run 'CommerceServer init' first.")
     port = a.port or cfg["port"]
     srv = make_server(svc, a.bind or cfg["bind"], port, str(d / "server.crt"),
                       str(d / "server.key"))
+    write_run_info(d, port, a.bind or cfg["bind"])
     lg.info("listening on https://%s:%s  database=%s  certificate sha256=%s",
             a.bind or cfg["bind"], port, svc.db.kind, cert_fingerprint(d / "server.crt"))
     stop = threading.Event()
@@ -137,6 +144,7 @@ def cmd_serve(a, d: Path) -> int:
     finally:
         stop.set()
         srv.server_close()
+        lock.release()
     return 0
 
 

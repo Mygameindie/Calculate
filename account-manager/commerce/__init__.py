@@ -6,4 +6,4 @@ Toga, so `accountmanager.i18n_catalog` can merge `commerce.strings` safely.
 """
 
 API_VERSION = "1"
-__version__ = "1.1.0"
+__version__ = "1.2.0"

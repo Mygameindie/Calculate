@@ -123,6 +123,10 @@ def main(argv: list[str] | None = None) -> int:
 
     code = app.exec()
     ledger.close()
+    try:
+        win.store.close()
+    except Exception:  # noqa: BLE001
+        pass
     return code
 
 

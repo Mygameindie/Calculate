@@ -108,3 +108,10 @@ def make_client(tmp_path, server, name, user, password):
     cli.configure(server["url"], pin=server["fp"])
     cli.login(user, password)
     return cli
+
+
+@pytest.fixture(autouse=True)
+def _isolated_commerce_homes(tmp_path_factory, monkeypatch):
+    """Never look at a real Customer Manager 1.1.0 profile or server setup."""
+    monkeypatch.setenv("CUSTOMERMANAGER_HOME", str(tmp_path_factory.mktemp("legacy-cm")))
+    monkeypatch.setenv("COMMERCE_SERVER_HOME", str(tmp_path_factory.mktemp("server-home")))

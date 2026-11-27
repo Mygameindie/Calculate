@@ -46,6 +46,7 @@ def date_value(w: QDateEdit) -> str | None:
 
 class Page(QWidget):
     key = ""
+    title_key = ""   # default: cm_nav_<key>; the one-app shell uses nav_<page_key>
 
     def __init__(self, main):
         super().__init__()
@@ -53,9 +54,10 @@ class Page(QWidget):
         self.store = main.store
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(18, 14, 18, 14)
-        t = QLabel(tr(f"cm_nav_{self.key}"))
-        t.setObjectName("title")
-        self.lay.addWidget(t)
+        self.title = QLabel(tr(self.title_key or f"cm_nav_{self.key}"))
+        self.title.setObjectName("title")
+        self.lay.addWidget(self.title)
+        self.layout_ = self.lay
 
     def refresh(self) -> None:
         pass
