@@ -392,3 +392,13 @@ def test_reports_and_io(tmp_path):
 def test_postgres_marker(server):
     """Documents which backends ran (sqlite always; postgres when configured)."""
     assert server["svc"].health()["database"] == server["kind"]
+
+
+def test_report_cells_keep_capital_t():
+    from commerce.analytics import Dataset
+    rep = {"columns": ["code", "ordered_at", "customer", "currency", "total"], "money": {"total"},
+           "rows": [["SO1", "2026-11-27T21:06", "Tom Tea", "THB", 100]]}
+    ds = Dataset()
+    cells = [receipt.cell_text(rep, c, v, rep["rows"][0], ds)
+             for c, v in zip(rep["columns"], rep["rows"][0])]
+    assert cells[1] == "2026-11-27 21:06" and cells[2] == "Tom Tea" and cells[3] == "THB"

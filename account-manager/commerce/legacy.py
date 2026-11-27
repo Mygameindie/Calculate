@@ -73,8 +73,13 @@ def inspect(store: LocalStore, path: Path | None = None) -> dict:
     leg = _summary(path)
     cur_empty = store.is_empty()
     state = store.meta(MARK)
+    adopted_here = bool(state) and '"adopted"' in state and leg["device_id"] and         leg["device_id"] == store.meta("device_id")
     if not leg["exists"] or leg.get("unreadable"):
         action = "none"
+    elif adopted_here:
+        # this cache IS the adopted copy (same device id and operation ids); the
+        # server de-duplicates anything the old file might still send
+        action = "adopted"
     elif leg["records"] == 0 and leg["open_ops"] == 0:
         action = "none"
     elif cur_empty:

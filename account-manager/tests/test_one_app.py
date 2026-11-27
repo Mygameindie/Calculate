@@ -160,7 +160,7 @@ def test_legacy_adopted_into_empty_app_cache(tmp_path, server):
     old = SyncClient(LocalStore(path), leg_sec)
     old.sync()
     assert len(server["svc"].dataset().orders) == 1
-    assert legacy.inspect(app, path)["action"] == "synced"
+    assert legacy.inspect(app, path)["action"] == "adopted"   # never nags again
 
 
 def test_legacy_with_unsent_work_blocks_and_guides(tmp_path, server):

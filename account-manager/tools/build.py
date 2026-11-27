@@ -134,7 +134,8 @@ def smoke_commerce(exe: Path) -> dict:
         a.store.close()
         b.store.close()
     finally:
-        proc.terminate()
+        # onefile = bootloader + child: stop the whole process tree
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
         proc.wait(30)
     st = subprocess.run([str(server), "server", "--data-dir", str(sdir), "status"], capture_output=True,
                         text=True, encoding="utf-8", timeout=120)

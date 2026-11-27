@@ -6,10 +6,10 @@ language; switch to English from the sidebar button or Settings > General.
 
 ภาษาไทย: [README.th.md](README.th.md)
 
-## Customers & orders (1.1.0)
+## Customers & orders (1.2.0: one app)
 
-Customer Manager, the Sales page in this app and on Android, and the
-self-hosted sync server: see [docs/CUSTOMER_ORDERS.md](docs/CUSTOMER_ORDERS.md).
+Customers, orders, payments, products, dashboard, reports and the built-in
+sync server are part of this app on Windows and Android: see [docs/CUSTOMER_ORDERS.md](docs/CUSTOMER_ORDERS.md).
 
 ## Install
 

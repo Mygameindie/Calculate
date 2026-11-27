@@ -1,3 +1,19 @@
+# Account Manager 1.2.0 — one app
+
+- One Windows program `AccountManager.exe` and one Android app: accounting plus
+  price calculation, customers, orders, payments, products, dashboard and reports.
+  (หนึ่งโปรแกรมบน Windows และหนึ่งแอปบน Android)
+- The sync server is built in (section *Sync server (this PC)*): guided setup,
+  local-only by default, explicit LAN opt-in, certificate fingerprint, runs in the
+  background, optional start at Windows sign-in. Existing 1.1.0 server folders are reused.
+- 1.1.0 Customer Manager data is adopted or, if both apps hold data, kept until its
+  unsent changes are synced — nothing is lost or merged across servers/accounts.
+- Android adds business dashboard, products, sales reports, customer archive and order
+  cancel (by role). Same package ID and signing key: installs over 1.1.0.
+- Fix: report cells no longer turn a capital "T" into a space (e.g. "THB").
+- `AccountManagerCLI.exe` → `AccountManager.exe cli`, `CommerceServer.exe` →
+  `AccountManager.exe server`.
+
 # Account Manager 1.1.0 — Customers & orders
 
 New / ใหม่: customer and order management shared by three apps

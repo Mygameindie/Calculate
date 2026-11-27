@@ -1,4 +1,54 @@
-# Customer & Order Management (version 1.1.0)
+# Customer & Order Management (version 1.2.0 — one app)
+
+Since 1.2.0 everything ships as **one Windows program and one Android app**:
+
+| Deliverable | What it contains |
+|---|---|
+| `AccountManager.exe` (Windows) | the accounting app (unchanged) **plus** Sales & orders calculator, business dashboard, customers, orders, products, payments, sales reports, synchronization, business settings, customer data backup, and the **sync server** (section *Sync server (this PC)*). The former `AccountManagerCLI.exe` is `AccountManager.exe cli …`, the former `CommerceServer.exe` is `AccountManager.exe server …`. |
+| `AccountManager-1.2.0.apk` (Android) | the accounting app (unchanged) plus the *Sales & orders* menu: calculator/orders, customers with history and totals, payments, receipts, business dashboard, products, sales reports, sync. Same package ID and signing key as 1.0.0/1.1.0, so it installs as an update. |
+
+### Launch
+
+* Windows: double-click `AccountManager.exe`. Business sections are in the left sidebar.
+* To make this PC the sync server: *Sync server (this PC)* → enter the
+  administrator name and password → **Set up and start**. It binds to this
+  PC only (127.0.0.1) unless you tick *Allow phones and other PCs on my
+  network*; it keeps running in the background after the window closes, and
+  *Start the server when I sign in to Windows* (opt-in, per-user) starts it at
+  sign-in without opening the app. The page shows the address and the
+  certificate fingerprint to enter on phones. The app never changes the
+  firewall; Windows may ask once to allow network access when LAN is enabled.
+* An existing 1.1.0 server folder (`C:\ProgramData\CommerceServer` or
+  `COMMERCE_SERVER_HOME`) is detected and used as is — keys, users and the
+  database are never recreated, and a second server is never started on a
+  folder or port that is already in use.
+* Command line: `AccountManager.exe cli --help`, `AccountManager.exe server --help`.
+
+### Upgrading from 1.1.0
+
+* The Calculate App ledger, its backups and its customer/order cache
+  (`%LOCALAPPDATA%\AccountManager\commerce.db`, including unsent changes and
+  the sign-in token) are used as they are.
+* A Customer Manager 1.1.0 cache (`%LOCALAPPDATA%\CustomerManager\commerce.db`):
+  * if the app's cache is still empty, it is adopted automatically after
+    verified backups of both files (in `commerce-backups`): records, unsent
+    changes with their original operation ids, device id, server, account and
+    token move over; the old file itself is not changed;
+  * if it has no unsent changes, nothing needs to move (the server has it all);
+  * if both have data and the old one still has unsent changes, nothing is
+    merged: *Synchronization* shows the old profile with **Sync that profile now**,
+    which sends its changes with its own server, account and token.
+  Business details and intervals from its `settings.json` are imported once.
+  The server ignores operations it has already applied, so running the old
+  program again later cannot create duplicates.
+* Android: install the 1.2.0 APK over 1.1.0; data, sign-in and unsent work stay.
+* Uninstall `CustomerManager.exe`/`CommerceServer.exe` only after the old
+  profile shows no unsent changes. Keep the old files until then.
+
+---
+
+Earlier (1.1.0) overview, still valid for the shared system:
+
 
 Three applications share one customer and order system:
 

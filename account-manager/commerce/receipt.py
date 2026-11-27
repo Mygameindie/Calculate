@@ -4,6 +4,7 @@ Android saves the HTML file (any browser can print it)."""
 
 from __future__ import annotations
 
+import re
 from html import escape
 
 from accountmanager.i18n import tr
@@ -11,6 +12,7 @@ from accountmanager.i18n import tr
 from .analytics import Dataset
 from .pricing import calc_line, fmt
 
+_ISO_DT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 CSS = """body{font-family:'Leelawadee UI','Tahoma','Noto Sans Thai',sans-serif;font-size:10pt;
 color:#111;margin:18px}h1{font-size:15pt;margin:0 0 4px}h2{font-size:12pt;margin:14px 0 6px}
 table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ccc;padding:4px 6px;
@@ -142,7 +144,12 @@ def cell_text(rep: dict, col: str, value, row: list, ds: Dataset) -> str:
         return tr(f"c_pm_{value}")
     if col == "quantity" and isinstance(value, float):
         return f"{value:g}"
-    return "" if value is None else str(value).replace("T", " ")
+    if value is None:
+        return ""
+    text = str(value)
+    if col in ("ordered_at", "paid_at") or _ISO_DT.match(text):
+        return text.replace("T", " ", 1)
+    return text
 
 
 def report_html(ds: Dataset, rep: dict, title: str = "") -> str:
