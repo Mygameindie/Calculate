@@ -28,7 +28,7 @@ UI = [
     ("c_editing_order", "Editing order {code} — saving again updates it (no duplicate).", "กำลังแก้ไขคำสั่งซื้อ {code} — บันทึกซ้ำจะอัปเดต ไม่สร้างซ้ำ"),
     ("c_new_order_mode", "New calculation", "การคำนวณใหม่"),
     ("c_f_name", "Name", "ชื่อ"), ("c_f_phone", "Phone", "โทรศัพท์"), ("c_f_email", "Email", "อีเมล"),
-    ("c_f_line_id", "LINE ID", "LINE ID"), ("c_f_address", "Address", "ที่อยู่"),
+    ("c_f_line_id", "LINE ID", "ไอดีไลน์"), ("c_f_address", "Address", "ที่อยู่"),
     ("c_f_notes", "Notes", "หมายเหตุ"), ("c_f_registered_at", "Registered", "วันที่ลงทะเบียน"),
     ("c_f_custom", "Custom fields", "ข้อมูลเพิ่มเติม"),
     ("c_ic_product_name", "Product", "สินค้า"), ("c_ic_variation", "Variation", "ตัวเลือก"),

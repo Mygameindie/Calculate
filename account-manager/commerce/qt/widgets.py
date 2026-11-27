@@ -603,15 +603,21 @@ class SyncController(QObject):
             return False
         self.running = True
 
+        def emit(res, err):
+            try:
+                self.finished.emit(res, err)
+            except RuntimeError:   # window already closed
+                pass
+
         def work():
             try:
                 res = self.client.sync()
-                self.finished.emit(res, "")
+                emit(res, "")
             except AppError as exc:
-                self.finished.emit(None, exc.message())
+                emit(None, exc.message())
             except Exception as exc:  # noqa: BLE001
                 log.exception("sync failed")
-                self.finished.emit(None, f"{type(exc).__name__}: {exc}")
+                emit(None, f"{type(exc).__name__}: {exc}")
             finally:
                 self.running = False
         threading.Thread(target=work, daemon=True, name="commerce-sync").start()

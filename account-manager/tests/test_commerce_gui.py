@@ -34,7 +34,10 @@ def cm(qtbot, tmp_path, server, msgs):
     w.house.stop()
     qtbot.addWidget(w)
     w.show()
+    ctl = w.sync
     yield w
+    qtbot.waitUntil(lambda: not ctl.running, timeout=30000)
+    qtbot.wait(100)
     store.close()
 
 
@@ -49,8 +52,11 @@ def calc(qtbot, ledger, server, msgs):
     page.ctl.set_interval(0)
     page.client.configure(server["url"], pin=server["fp"])
     page.client.login("sales", "sales-pass-1")
+    ctl, store = page.ctl, page.store
     yield w, page
-    page.store.close()
+    qtbot.waitUntil(lambda: not ctl.running, timeout=30000)
+    qtbot.wait(100)
+    store.close()
 
 
 def test_full_workflow(cm, calc, server, msgs, tmp_path, monkeypatch):
