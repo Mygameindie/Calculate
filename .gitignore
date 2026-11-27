@@ -21,3 +21,10 @@ account-manager/data/
 .env
 *.pem
 *.key
+
+# Android (Briefcase) build output and signing keys
+account-manager/android/build/
+account-manager/android/dist/
+account-manager/android/logs/
+*.jks
+*.keystore

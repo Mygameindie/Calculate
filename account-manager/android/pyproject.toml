@@ -1,0 +1,42 @@
+# Android build of Account Manager (BeeWare Briefcase + Toga).
+# The ledger/domain package `accountmanager` is shared with the Windows app;
+# only the user interface in src/accountmanager_mobile is Android specific.
+[tool.briefcase]
+project_name = "Account Manager"
+bundle = "io.github.mygameindie"
+version = "1.0.0"
+url = "https://github.com/Mygameindie/Calculate"
+license.file = "../../README.md"
+author = "Mygameindie"
+author_email = "noreply@github.com"
+
+[tool.briefcase.app.accountmanager_mobile]
+formal_name = "Account Manager"
+description = "Personal accounting: accounts, income, expenses, budgets and reports (Thai/English)."
+long_description = "Android version of the Account Manager desktop app."
+sources = [
+    "../accountmanager",
+    "src/accountmanager_mobile",
+]
+# The desktop Qt user interface is not used on Android.
+cleanup_paths = ["*/app/accountmanager/gui"]
+icon = "icons/accountmanager"
+requires = [
+    "openpyxl==3.1.5",
+]
+test_sources = ["tests"]
+test_requires = ["pytest"]
+
+[tool.briefcase.app.accountmanager_mobile.android]
+requires = [
+    "toga-android==0.5.7",
+]
+base_theme = "Theme.MaterialComponents.Light.DarkActionBar"
+min_os_version = "26"
+target_os_version = "35"
+build_gradle_dependencies = [
+    "com.google.android.material:material:1.12.0",
+    "androidx.appcompat:appcompat:1.7.0",
+    "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0",
+    "androidx.recyclerview:recyclerview:1.3.2",
+]
