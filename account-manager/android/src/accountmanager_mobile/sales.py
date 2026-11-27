@@ -105,6 +105,10 @@ def make_pages():
                    button(tr("c_tab_orders"), lambda w: self.app.push(OrderListPage(self.app))),
                    button(tr("c_tab_customers"),
                           lambda w: self.app.push(CustomerListPage(self.app))),
+                   button(tr("m_biz_dashboard"),
+                          lambda w: self.app.push(BizDashboardPage(self.app))),
+                   button(tr("m_products"), lambda w: self.app.push(ProductListPage(self.app))),
+                   button(tr("m_reports"), lambda w: self.app.push(SalesReportsPage(self.app))),
                    button(tr("c_tab_conflicts"), lambda w: self.app.push(SyncDetailPage(self.app)))]
             if recent:
                 out.append(heading(tr("c_tab_orders")))
@@ -257,10 +261,20 @@ def make_pages():
                     f" · {tr('c_col_last_purchase')} {st['last_purchase'] or '-'}"))
                 out.append(button(tr("c_new_order"), lambda w: self.app.push(
                     OrderFormPage(self.app, customer_id=self.cid))))
+                if self.store.can("customers:archive") or not self.store.role:
+                    out.append(button(tr("m_archive"), self.archive))
                 for o in st["orders"][:50]:
                     o = dict(o, **ds.order_state(o), customer_name=rec.get("name", ""))
                     out.append(order_button(self.app, ds, o))
             return self.scroll(*out)
+
+        async def archive(self, w):
+            rec = self.store.get("customers", self.cid)
+            ok, _ = await self.app.guarded(self.store.update, "customers", self.cid,
+                                           {"archived": not rec.get("archived")})
+            if ok:
+                asyncio.ensure_future(run_sync(self.app, quiet=True))
+                self.app.rerender()
 
         def values(self) -> dict:
             d = {k: w.value for k, w in self.inputs.items()}
@@ -540,7 +554,19 @@ def make_pages():
             if self.store.can("payments:refund"):
                 out.append(button(tr("cm_btn_refund"), lambda w: self.app.push(
                     PaymentPage(self.app, self.oid, "refund"))))
+            if self.store.can("orders:cancel") and o.get("status") != "cancelled":
+                out.append(button(tr("m_cancel_order"), self.cancel, danger=True))
             return self.scroll(*out)
+
+        async def cancel(self, w):
+            o = self.store.get("orders", self.oid)
+            if not await self.app.confirm(tr("cm_confirm_cancel", code=o.get("code") or "")):
+                return
+            ok, _ = await self.app.guarded(self.store.update, "orders", self.oid,
+                                           {"status": "cancelled"})
+            if ok:
+                asyncio.ensure_future(run_sync(self.app, quiet=True))
+                self.app.rerender()
 
     class PaymentPage(Page):
         title_key = "c_record_payment"
@@ -639,6 +665,227 @@ def make_pages():
                 await asyncio.get_running_loop().run_in_executor(None, self.client.logout)
                 self.app.rerender()
 
+    class BizDashboardPage(Page):
+        """Same figures as the desktop business dashboard (shared analytics)."""
+        title_key = "m_biz_dashboard"
+        PERIODS = ("this_month", "today", "this_week", "this_year", "all")
+
+        def __init__(self, app):
+            super().__init__(app)
+            self.store, self.client = commerce_for(app)
+            self.period = "this_month"
+            self.currency = None
+            self.customer_id = None
+
+        def range(self):
+            from datetime import date, timedelta
+            t = date.today()
+            if self.period == "today":
+                return t.isoformat(), t.isoformat()
+            if self.period == "this_week":
+                s0 = t - timedelta(days=t.weekday())
+                return s0.isoformat(), (s0 + timedelta(days=6)).isoformat()
+            if self.period == "this_month":
+                return t.replace(day=1).isoformat(), t.isoformat()
+            if self.period == "this_year":
+                return t.replace(month=1, day=1).isoformat(), t.isoformat()
+            return None, None
+
+        def build(self):
+            ds = self.store.dataset()
+            codes = analytics.currencies_in_use(ds)
+            cur = self.currency if self.currency in codes else codes[0]
+            f, t = self.range()
+            d = analytics.dashboard(ds, cur, f, t, self.customer_id)
+            dec = d["decimals"]
+            custs = [("", tr("cm_all_customers"))] + sorted(
+                ((c["id"], c["name"]) for c in ds.customers.values()), key=lambda x: x[1])
+            out = [row(selection([(p, tr(f"cm_period_{p}")) for p in self.PERIODS],
+                                 self.period, self._period, flex=1),
+                       selection([(c, c) for c in codes], cur, self._cur, width=110)),
+                   selection(custs, self.customer_id or "", self._cust)]
+            cards = [("cm_card_total_customers", d["total_customers"]),
+                     ("cm_card_new_customers", d["new_customers"]),
+                     ("cm_card_returning_customers", d["returning_customers"]),
+                     ("cm_card_total_orders", d["total_orders"]),
+                     ("cm_card_revenue", fmt(d["revenue"], dec, cur)),
+                     ("cm_card_profit", fmt(d["profit"], dec, cur)),
+                     ("cm_card_outstanding", fmt(d["outstanding"], dec, cur)),
+                     ("cm_card_average_order_value", fmt(d["average_order_value"], dec, cur))]
+            cards += [(f"cm_card_{k}", fmt(d["periods"][k], dec, cur))
+                      for k in ("daily", "weekly", "monthly", "yearly")]
+            for k, v in cards:
+                out.append(row(label(tr(k), flex=1, font_size=14), label(str(v), bold=True),
+                               margin=(4, 4), background_color="#f1f5f9"))
+            out.append(para(tr("cm_profit_note", known=d["profit_known_orders"],
+                               total=d["total_orders"])))
+            out.append(heading(tr("cm_sales_trend")))
+            top = max([b["revenue"] for b in d["trend"]] + [1])
+            for b in d["trend"]:
+                out.append(label(f"{b['bucket']}  {fmt(b['revenue'], dec)}"))
+                out.append(toga.ProgressBar(max=top, value=b["revenue"]))
+            out.append(heading(tr("cm_best_products")))
+            for b in d["best_products"]:
+                out.append(para(f"{b['name']} · {b['quantity']:g} · {fmt(b['revenue'], dec)}",
+                                color=None))
+            out.append(heading(tr("cm_top_customers")))
+            for c in d["top_customers"]:
+                out.append(button(f"{c['name']} · {fmt(c['revenue'], dec)}",
+                                  lambda w, cid=c["customer_id"]: self.app.push(
+                                      CustomerFormPage(self.app, cid))))
+            out.append(heading(tr("cm_status_distribution")))
+            for st, n in d["status_distribution"].items():
+                out.append(para(f"{tr('c_st_' + st)}: {n}", color=None))
+            return self.scroll(*out)
+
+        def _period(self, w):
+            self.period = sel_key(w)
+            self.app.rerender()
+
+        def _cur(self, w):
+            self.currency = sel_key(w)
+            self.app.rerender()
+
+        def _cust(self, w):
+            self.customer_id = sel_key(w) or None
+            self.app.rerender()
+
+    class ProductListPage(Page):
+        title_key = "m_products"
+
+        def __init__(self, app):
+            super().__init__(app)
+            self.store, self.client = commerce_for(app)
+
+        def build(self):
+            ds = self.store.dataset()
+            out = []
+            if self.store.can("products:write") or not self.store.role:
+                out.append(button("＋ " + tr("m_new_product"),
+                                  lambda w: self.app.push(ProductFormPage(self.app))))
+            for p in sorted(ds.products.values(), key=lambda p: p["name"].lower()):
+                dd = ds.decimals(p["currency"])
+                cost = fmt(p["unit_cost_minor"], dd) if p.get("unit_cost_minor") is not None \
+                    else tr("c_unknown")
+                out.append(button(f"{p['name']} · {fmt(p['unit_price_minor'], dd, p['currency'])}"
+                                  f" · {tr('c_cost')} {cost}"
+                                  + ("" if p.get("active", True) else f" · {tr('v_inactive')}"),
+                                  lambda w, pid=p["id"]: self.app.push(
+                                      ProductFormPage(self.app, pid))))
+            if not ds.products:
+                out.append(para(tr("m_no_rows")))
+            return self.scroll(*out)
+
+    class ProductFormPage(Page):
+        title_key = "m_products"
+
+        def __init__(self, app, pid=None):
+            super().__init__(app)
+            self.store, self.client = commerce_for(app)
+            self.pid = pid
+
+        def build(self):
+            r = self.store.get("products", self.pid) if self.pid else {}
+            self.currency = r.get("currency", "THB")
+            dd = int(self.store.currencies().get(self.currency, {"decimals": 2})["decimals"])
+            self.dd = dd
+            self.name = toga.TextInput(value=r.get("name", ""))
+            self.sku = toga.TextInput(value=r.get("sku", ""))
+            self.vars = toga.TextInput(value=" | ".join(r.get("variations") or []),
+                                       placeholder="S | M | L")
+            self.cur = selection([(c, c) for c in sorted(self.store.currencies())],
+                                 self.currency)
+            self.cur.enabled = not self.pid
+            self.price = toga.TextInput(value=plain(r.get("unit_price_minor"), dd) if r else "")
+            self.cost = toga.TextInput(value=plain(r.get("unit_cost_minor"), dd) if r else "",
+                                       placeholder=tr("cm_cost_hint"))
+            self.active = toga.Switch(tr("cm_active"), value=r.get("active", True))
+            can = self.store.can("products:write") or not self.store.role
+            out = [label(tr("c_f_name") + " *"), self.name, label(tr("cm_sku")), self.sku,
+                   label(tr("c_variation")), self.vars, label(tr("f_currency")), self.cur,
+                   label(tr("c_unit_price")), self.price, label(tr("c_unit_cost")), self.cost,
+                   self.active]
+            if can:
+                out.append(button(tr("btn_save"), self.save, primary=True))
+            return self.scroll(*out)
+
+        async def save(self, w):
+            def work():
+                code = sel_key(self.cur)
+                dd = int(self.store.currencies()[code]["decimals"])
+                data = {"name": self.name.value, "sku": self.sku.value, "currency": code,
+                        "variations": [x.strip() for x in self.vars.value.split("|")
+                                       if x.strip()],
+                        "unit_price_minor": money(self.price.value or "0", dd),
+                        "unit_cost_minor": money(self.cost.value, dd, nullable=True),
+                        "active": bool(self.active.value)}
+                if self.pid:
+                    return self.store.update("products", self.pid, data)
+                return self.store.create("products", data)
+            ok, _ = await self.app.guarded(work)
+            if ok:
+                asyncio.ensure_future(run_sync(self.app, quiet=True))
+                self.app.back()
+
+    class SalesReportsPage(Page):
+        """The six shared reports; saved as CSV, Excel or printable HTML."""
+        title_key = "m_reports"
+
+        def __init__(self, app):
+            super().__init__(app)
+            self.store, self.client = commerce_for(app)
+            self.kind = "sales"
+            self.period = "this_month"
+
+        def build(self):
+            from . import app as appmod  # noqa: F401
+            ds = self.store.dataset()
+            f, t = BizDashboardPage.range(self)
+            rep = analytics.report(ds, self.kind, date_from=f, date_to=t)
+            self.rep = rep
+            from commerce import io as cio
+            cols, rows = cio.report_table(ds, rep)
+            out = [selection([(k, tr(f"c_report_{k}")) for k in analytics.REPORTS], self.kind,
+                             self._kind),
+                   selection([(p, tr(f"cm_period_{p}")) for p in BizDashboardPage.PERIODS],
+                             self.period, self._period),
+                   label(tr("cm_count", count=len(rows)), bold=True)]
+            for r in rows[:200]:
+                out.append(para(" · ".join(f"{c}: {v}" for c, v in zip(cols, r) if v != ""),
+                                color=None, margin=(2, 0)))
+            from commerce.receipt import report_totals
+            for code, vals in report_totals(rep).items():
+                out.append(para(f"{code}: " + ", ".join(
+                    f"{tr('c_col_' + k)} {fmt(v, ds.decimals(code))}" for k, v in vals.items()),
+                    color=None))
+            out += [button(tr("m_save_report") + " CSV", lambda w: self.save("csv")),
+                    button(tr("m_save_report") + " Excel", lambda w: self.save("xlsx")),
+                    button(tr("m_save_report") + " HTML", lambda w: self.save("html"))]
+            return self.scroll(*out)
+
+        def _kind(self, w):
+            self.kind = sel_key(w)
+            self.app.rerender()
+
+        def _period(self, w):
+            self.period = sel_key(w)
+            self.app.rerender()
+
+        async def save(self, fmt_):
+            from commerce import io as cio
+            from commerce.receipt import report_html
+            ds = self.store.dataset()
+            out = self.app.ledger.paths.exports / (
+                f"{self.kind}-{datetime.now():%Y%m%d-%H%M}.{fmt_}")
+            if fmt_ == "csv":
+                cio.write_csv(out, *cio.report_table(ds, self.rep))
+            elif fmt_ == "xlsx":
+                cio.write_xlsx(out, {self.kind: cio.report_table(ds, self.rep)})
+            else:
+                out.write_text(report_html(ds, self.rep, tr("c_report_" + self.kind)),
+                               encoding="utf-8")
+            return await self.app.save_copy(out)
+
     async def save_receipt(app, oid):
         store, _ = commerce_for(app)
         o = store.get("orders", oid)
@@ -650,7 +897,9 @@ def make_pages():
             "CustomerListPage": CustomerListPage, "CustomerFormPage": CustomerFormPage,
             "OrderFormPage": OrderFormPage, "OrderListPage": OrderListPage,
             "OrderDetailPage": OrderDetailPage, "PaymentPage": PaymentPage,
-            "SyncDetailPage": SyncDetailPage, "save_receipt": save_receipt}
+            "SyncDetailPage": SyncDetailPage, "save_receipt": save_receipt,
+            "BizDashboardPage": BizDashboardPage, "ProductListPage": ProductListPage,
+            "ProductFormPage": ProductFormPage, "SalesReportsPage": SalesReportsPage}
 
 
 async def sync_loop(app):

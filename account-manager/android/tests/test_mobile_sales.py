@@ -136,3 +136,81 @@ def test_android_payment_and_conflict_screens(h, server, manager):
     manager.sync()
     assert manager.store.get("customers", cid)["phone"] == "2"
     assert isinstance(h.app.main_window.content, toga.Box)
+
+
+def test_android_business_screens(h, server, manager):
+    """Dashboard, products, reports, customer archive and order cancel (manager role)."""
+    from accountmanager_mobile import sales
+    P = sales.make_pages()
+    store, client = sales.commerce_for(h.app)
+    client.configure(server["url"], pin=server["fp"])
+    client.login("manager", "manager-pass-1")
+    cid = store.create("customers", {"name": "ลูกค้าธุรกิจ"})
+    h.app.open_root("sales")
+    # product
+    h.press(TH["m_products"])
+    h.press(TH["m_new_product"])
+    form = h.app.page
+    form.name.value = "ชาไทย"
+    form.price.value = "40"
+    form.cost.value = "15"
+    h.press(TH["btn_save"])
+    assert not h.errors(), h.errors()
+    pid = store.all("products")[0]["id"]
+    # order from the product, then payment
+    oid = store.create("orders", {"customer_id": cid, "items": [
+        {"product_id": pid, "product_name": "ชาไทย", "quantity": "2", "unit_price_minor": 4000,
+         "unit_cost_minor": 1500}]})
+    store.create("payments", {"order_id": oid, "amount_minor": 3000, "currency": "THB"})
+    h.run(sales.run_sync(h.app))
+    assert client.status()["pending"] == 0
+    # dashboard
+    h.app.push(P["BizDashboardPage"](h.app))
+    page = h.app.page
+    page.period = "all"
+    h.app.rerender()
+    text = h.all_text()
+    assert "80.00" in text and "50.00" in text           # revenue, outstanding
+    assert TH["cm_card_profit"] in text and "ชาไทย" in text
+    # reports: every kind renders and saves
+    h.app.push(P["SalesReportsPage"](h.app))
+    rp = h.app.page
+    for kind in ("sales", "profit", "outstanding", "customer_purchases", "products", "payments"):
+        rp.kind, rp.period = kind, "all"
+        h.app.rerender()
+        assert not h.errors()
+    h.press(TH["m_save_report"] + " Excel")
+    h.press(TH["m_save_report"] + " HTML")
+    assert [p.suffix for p in h.saved[-2:]] == [".xlsx", ".html"]
+    # customer history, archive; order cancel (manager may)
+    h.app.push(P["CustomerFormPage"](h.app, cid))
+    assert "ลูกค้าธุรกิจ" in h.all_text()
+    h.press(TH["m_archive"])
+    assert store.get("customers", cid)["archived"]
+    h.app.push(P["OrderDetailPage"](h.app, oid))
+    h.press(TH["m_cancel_order"])
+    assert store.get("orders", oid)["status"] == "cancelled"
+    h.run(sales.run_sync(h.app))
+    srv = server["svc"].dataset()
+    assert srv.orders[oid]["status"] == "cancelled" and srv.customers[cid]["archived"]
+    assert not h.errors()
+
+
+def test_android_sales_role_has_no_manager_controls(h, server, manager):
+    from accountmanager_mobile import sales
+    P = sales.make_pages()
+    cid = manager.store.create("customers", {"name": "R"})
+    oid = manager.store.create("orders", {"customer_id": cid, "items": [
+        {"product_name": "x", "quantity": "1", "unit_price_minor": 100}]})
+    manager.sync()
+    store, client = sales.commerce_for(h.app)
+    client.configure(server["url"], pin=server["fp"])
+    client.login("sales", "sales-pass-1")
+    h.run(sales.run_sync(h.app))
+    h.app.push(P["OrderDetailPage"](h.app, oid))
+    for key in ("m_cancel_order", "cm_btn_refund"):
+        with pytest.raises(AssertionError):
+            h.button(TH[key])
+    h.app.push(P["ProductListPage"](h.app))
+    with pytest.raises(AssertionError):
+        h.button(TH["m_new_product"])
