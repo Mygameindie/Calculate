@@ -50,9 +50,6 @@ jobs:
           name: AccountManager-${{ github.sha }}
           path: |
             account-manager/dist/AccountManager.exe
-            account-manager/dist/AccountManagerCLI.exe
-            account-manager/dist/CustomerManager.exe
-            account-manager/dist/CommerceServer.exe
             account-manager/dist/SHA256SUMS.txt
           retention-days: 14
 

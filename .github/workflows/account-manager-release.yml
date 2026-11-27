@@ -72,9 +72,6 @@ jobs:
           name: release-files
           path: |
             account-manager/dist/AccountManager.exe
-            account-manager/dist/AccountManagerCLI.exe
-            account-manager/dist/CustomerManager.exe
-            account-manager/dist/CommerceServer.exe
             account-manager/dist/SHA256SUMS.txt
 
   publish:
@@ -102,8 +99,7 @@ jobs:
             echo "Release $tag already exists" >&2; exit 1
           fi
           args=(release create "$tag" release-files/AccountManager.exe
-                release-files/AccountManagerCLI.exe release-files/CustomerManager.exe
-                release-files/CommerceServer.exe release-files/SHA256SUMS.txt
+                release-files/SHA256SUMS.txt
                 --target "$GITHUB_SHA" --title "Account Manager ${AM_VERSION}"
                 --notes-file account-manager/RELEASE_NOTES.md)
           if [[ "$AM_PRERELEASE" == "true" ]]; then args+=(--prerelease); fi
