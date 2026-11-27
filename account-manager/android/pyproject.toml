@@ -4,7 +4,7 @@
 [tool.briefcase]
 project_name = "Account Manager"
 bundle = "io.github.mygameindie"
-version = "1.0.0"
+version = "1.1.0"
 url = "https://github.com/Mygameindie/Calculate"
 license.file = "../../README.md"
 author = "Mygameindie"
@@ -16,10 +16,12 @@ description = "Personal accounting: accounts, income, expenses, budgets and repo
 long_description = "Android version of the Account Manager desktop app."
 sources = [
     "../accountmanager",
+    "../commerce",
     "src/accountmanager_mobile",
 ]
 # The desktop Qt user interface is not used on Android.
-cleanup_paths = ["*/app/accountmanager/gui"]
+# The shared customer/order Qt widgets are desktop-only as well.
+cleanup_paths = ["*/app/accountmanager/gui", "*/app/commerce/qt"]
 icon = "icons/accountmanager"
 requires = [
     "openpyxl==3.1.5",

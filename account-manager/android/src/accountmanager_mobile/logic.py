@@ -30,7 +30,7 @@ ENTITY_PAGES = {
 }
 
 # Same order as the desktop sidebar.
-NAV = ["dashboard", "accounts", "income", "expenses", "transactions", "budgets",
+NAV = ["dashboard", "sales", "accounts", "income", "expenses", "transactions", "budgets",
        "subscriptions", "assets", "credentials", "reports", "audit", "automation",
        "backup", "import_export", "settings"]
 

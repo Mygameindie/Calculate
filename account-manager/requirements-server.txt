@@ -1,0 +1,3 @@
+# Sync server (CommerceServer). SQLite needs nothing extra; PostgreSQL uses psycopg.
+cryptography==50.0.2
+psycopg[binary]==3.3.9

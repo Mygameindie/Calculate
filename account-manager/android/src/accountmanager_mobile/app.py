@@ -1228,6 +1228,11 @@ ROOT_PAGES = {"dashboard": DashboardPage, "reports": ReportsPage, "audit": Audit
               "automation": AutomationPage, "backup": BackupPage,
               "import_export": ImportExportPage, "settings": SettingsPage}
 
+# Sales: customers, order calculator, orders, payments, receipts, sync (shared commerce)
+from . import sales as _sales  # noqa: E402
+SALES = _sales.make_pages()
+ROOT_PAGES["sales"] = SALES["SalesHomePage"]
+
 
 # ---------------------------------------------------------------- application
 _ACTIVE: "AccountManagerApp | None" = None  # the instance currently shown
@@ -1281,6 +1286,7 @@ class AccountManagerApp(toga.App):
             value, deadline = carried
             self.schedule_clipboard_clear(value, max(0.0, deadline - time.monotonic()))
         self._hk_task = self.loop.create_task(self._housekeeping_loop())
+        self._sync_task = self.loop.create_task(_sales.sync_loop(self))
 
     def retire(self):
         """Stop this instance's background work and close its database
@@ -1290,9 +1296,13 @@ class AccountManagerApp(toga.App):
             pending = (pending, getattr(self, "_clip_deadline", time.monotonic()))
         self._clip_gen = getattr(self, "_clip_gen", 0) + 1   # stops its clipboard worker
         self._clip_pending = None
-        task = getattr(self, "_hk_task", None)
-        if task is not None:
-            task.cancel()
+        for name in ("_hk_task", "_sync_task"):
+            task = getattr(self, name, None)
+            if task is not None:
+                task.cancel()
+        com = getattr(self, "_commerce", None)
+        if com is not None:
+            com[0].close()
         led = getattr(self, "ledger", None)
         if led is not None:
             led.close()
