@@ -14,6 +14,7 @@ from ..i18n import set_language, tr
 from ..version import APP_DISPLAY_NAME, __version__
 from . import ui
 from .pages.dashboard import DashboardPage
+from .pages.sales import SalesPage
 from .pages.records import (AccountsPage, AssetsPage, BudgetsPage, CredentialsPage,
                             ExpensesPage, IncomePage, SubscriptionsPage, TransactionsPage)
 from .pages.tools import (AuditPage, AutomationPage, BackupPage, ImportExportPage, ReportsPage,
@@ -22,7 +23,8 @@ from .theme import colors, stylesheet
 
 log = logging.getLogger("accountmanager")
 
-PAGES = [("dashboard", DashboardPage, "◧"), ("accounts", AccountsPage, "▤"),
+PAGES = [("dashboard", DashboardPage, "◧"), ("sales", SalesPage, "฿"),
+         ("accounts", AccountsPage, "▤"),
          ("income", IncomePage, "↘"), ("expenses", ExpensesPage, "↗"),
          ("transactions", TransactionsPage, "≡"), ("budgets", BudgetsPage, "◔"),
          ("subscriptions", SubscriptionsPage, "↻"), ("assets", AssetsPage, "◆"),

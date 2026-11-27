@@ -529,7 +529,7 @@ class LocalStore:
             raise ValidationError("err_backup_corrupt", file=target.name)
         return target
 
-    def restore_from(self, source: Path) -> None:
+    def restore_from(self, source: Path, expected_sha256: str | None = None) -> None:
         """Replace this cache with a backup copy (the current file is kept as
         .pre-restore.bak). The source bytes are read exactly once into a private
         staging copy; validation and the restore both use that copy."""
@@ -537,8 +537,14 @@ class LocalStore:
         if not source.is_file():
             raise ValidationError("err_file_missing", file=str(source))
         staged = self.path.parent / f".restore-{uuid.uuid4().hex}.db"
-        staged.write_bytes(source.read_bytes())
+        blob = source.read_bytes()
+        staged.write_bytes(blob)
         try:
+            if expected_sha256:
+                import hashlib
+                if hashlib.sha256(blob).hexdigest() != expected_sha256:
+                    raise ValidationError("err_backup_invalid", file=source.name,
+                                          reason="checksum_mismatch")
             test = sqlite3.connect(str(staged))
             try:
                 if test.execute("PRAGMA integrity_check").fetchone()[0] != "ok":

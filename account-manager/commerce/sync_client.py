@@ -242,8 +242,10 @@ class SyncClient:
     def health(self) -> dict:
         return self.transport().request("GET", "/health")
 
-    def sync(self) -> dict:
-        if not self._lock.acquire(blocking=False):
+    def sync(self, wait: bool = False) -> dict:
+        """One push+pull round. A second concurrent call returns {"skipped": True}
+        unless ``wait`` is set, then it runs after the running one."""
+        if not self._lock.acquire(blocking=wait, timeout=120 if wait else -1):
             return {"skipped": True}
         try:
             return self._sync()

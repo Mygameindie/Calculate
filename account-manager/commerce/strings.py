@@ -117,8 +117,10 @@ _S = [
     ("c_col_amount", "Amount", "จำนวนเงิน"), ("c_col_reference", "Reference", "อ้างอิง"),
 ]
 
-EN = {k: en for k, en, th in _S}
-TH = {k: th for k, en, th in _S}
+from .strings_ui import UI as _UI  # noqa: E402
+
+EN = {k: en for k, en, th in _S + _UI}
+TH = {k: th for k, en, th in _S + _UI}
 
 
 def add(items):
