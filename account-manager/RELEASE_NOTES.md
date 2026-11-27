@@ -1,3 +1,20 @@
+# Account Manager 1.1.0 — Customers & orders
+
+New / ใหม่: customer and order management shared by three apps
+(ระบบลูกค้าและคำสั่งซื้อที่ใช้ร่วมกันสามแอป).
+
+- `CustomerManager.exe`: dashboard, customers, orders, products, payments, reports
+  (CSV/Excel/PDF/print), synchronization, settings, backup and restore.
+- Calculate App (`AccountManager.exe` and Android APK): new **Sales & orders / ขายและคำสั่งซื้อ**
+  page — select or register customers, calculate orders with the exact money engine, save,
+  edit, record payments, receipts, sync status. All ledger features are unchanged.
+- `CommerceServer.exe`: free self-hosted HTTPS sync server (SQLite or PostgreSQL), roles,
+  audit log, automatic backups. Offline work, duplicate-free retries, visible conflicts.
+- The Android APK keeps the application ID and signing key of 1.0.0, so it installs as an
+  update.
+
+See `docs/CUSTOMER_ORDERS.md` for setup.
+
 # Account Manager 1.0.0
 
 First release. / รุ่นแรก

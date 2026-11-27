@@ -13,6 +13,14 @@ same. Only the screens in `src/accountmanager_mobile` are Android-specific.
 | Target SDK | 35 |
 | Language | Thai by default, English switch in the header |
 
+## Sales & orders (1.1.0)
+
+The menu entry **ขายและคำสั่งซื้อ / Sales & orders** uses the shared `commerce`
+package (customers, order calculator, orders, payments, HTML receipts, sync
+with CommerceServer over HTTPS with certificate pinning). Data is kept in
+`commerce.db` next to the ledger; the sign-in token is stored in the
+Keystore-protected vault. See `../docs/CUSTOMER_ORDERS.md`.
+
 ## Build
 
 Requirements: Windows/macOS/Linux with Python 3.13. Briefcase downloads a
@@ -47,7 +55,7 @@ apksigner verify --verbose --print-certs AccountManager-1.0.0.apk
 The screens run on Toga's dummy backend, so they can be tested on a PC:
 
 ```powershell
-.venv\Scripts\python -m pip install pytest toga-core==0.5.7 toga-dummy==0.5.7 openpyxl
+.venv\Scripts\python -m pip install pytest toga-core==0.5.7 toga-dummy==0.5.7 openpyxl cryptography
 .venv\Scripts\python -m pytest
 ```
 

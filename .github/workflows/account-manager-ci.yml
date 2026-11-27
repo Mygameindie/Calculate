@@ -34,10 +34,10 @@ jobs:
           cache-dependency-path: account-manager/requirements-dev.txt
       - name: Install dependencies
         run: python -m pip install -r requirements-dev.txt
-      - name: Run tests (core, CLI, GUI)
+      - name: Run tests (core, CLI, GUI, customers/orders/sync)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q --cov=accountmanager --cov-report=term
+        run: python -m pytest -q --cov=accountmanager --cov=commerce --cov=commerce_server --cov-report=term
       - name: Build Windows executables
         run: python tools/build.py
       - name: Packaged launch smoke test
@@ -51,5 +51,60 @@ jobs:
           path: |
             account-manager/dist/AccountManager.exe
             account-manager/dist/AccountManagerCLI.exe
+            account-manager/dist/CustomerManager.exe
+            account-manager/dist/CommerceServer.exe
             account-manager/dist/SHA256SUMS.txt
+          retention-days: 14
+
+  server-postgres:
+    # The sync server and clients against a disposable PostgreSQL service.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: commerce
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U commerce" --health-interval 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: account-manager
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -r requirements-server.txt pytest openpyxl keyring
+      - name: Commerce tests on SQLite and PostgreSQL
+        env:
+          COMMERCE_TEST_PG_URL: postgresql://commerce@127.0.0.1:5432/postgres
+        run: python -m pytest -q tests/test_commerce.py
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: account-manager/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Screen tests (Toga dummy backend)
+        run: |
+          python -m pip install pytest toga-core==0.5.7 toga-dummy==0.5.7 openpyxl cryptography
+          python -m pytest -q
+      - name: Build APK (unsigned release, adhoc)
+        run: |
+          python -m pip install briefcase==0.4.7
+          yes | briefcase create android --no-input
+          briefcase package android -p apk --adhoc-sign --no-input
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AccountManager-Android-${{ github.sha }}
+          path: account-manager/android/dist/*.apk
           retention-days: 14

@@ -6,6 +6,11 @@ language; switch to English from the sidebar button or Settings > General.
 
 ภาษาไทย: [README.th.md](README.th.md)
 
+## Customers & orders (1.1.0)
+
+Customer Manager, the Sales page in this app and on Android, and the
+self-hosted sync server: see [docs/CUSTOMER_ORDERS.md](docs/CUSTOMER_ORDERS.md).
+
 ## Install
 
 1. Download `AccountManager.exe` (and `AccountManagerCLI.exe` for automation) from GitHub Releases.
