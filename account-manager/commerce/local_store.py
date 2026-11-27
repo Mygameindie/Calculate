@@ -530,25 +530,65 @@ class LocalStore:
         return target
 
     def restore_from(self, source: Path) -> None:
-        """Replace this cache with a backup copy (the current file is kept as .bak)."""
+        """Replace this cache with a backup copy (the current file is kept as
+        .pre-restore.bak). The source bytes are read exactly once into a private
+        staging copy; validation and the restore both use that copy."""
         source = Path(source)
-        test = sqlite3.connect(f"file:{source.as_posix()}?mode=ro", uri=True)
+        if not source.is_file():
+            raise ValidationError("err_file_missing", file=str(source))
+        staged = self.path.parent / f".restore-{uuid.uuid4().hex}.db"
+        staged.write_bytes(source.read_bytes())
         try:
-            if test.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                raise ValidationError("err_backup_corrupt", file=source.name)
-            tables = {r[0] for r in test.execute("SELECT name FROM sqlite_master")}
-            if not {"records", "outbox", "meta"} <= tables:
-                raise ValidationError("err_backup_invalid", file=source.name, reason="schema")
-        finally:
-            test.close()
-        with self.lock:
-            self.backup_to(self.path.with_suffix(".pre-restore.bak"))
-            src = sqlite3.connect(str(source))
+            test = sqlite3.connect(str(staged))
             try:
-                src.backup(self.conn)
+                if test.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValidationError("err_backup_corrupt", file=source.name)
+                tables = {r[0] for r in test.execute("SELECT name FROM sqlite_master")}
+                if not {"records", "outbox", "meta"} <= tables:
+                    raise ValidationError("err_backup_invalid", file=source.name,
+                                          reason="schema")
+                ver = test.execute("SELECT value FROM meta WHERE key='schema_version'"
+                                   ).fetchone()
+                if ver is None or int(ver[0]) > SCHEMA_VERSION:
+                    raise ValidationError("err_backup_invalid", file=source.name,
+                                          reason="schema_newer")
+                with self.lock:
+                    self.backup_to(self.path.with_suffix(".pre-restore.bak"))
+                    test.backup(self.conn)
+            except sqlite3.DatabaseError:
+                raise ValidationError("err_backup_invalid", file=source.name,
+                                      reason="not_sqlite") from None
             finally:
-                src.close()
+                test.close()
+        finally:
+            for f in (staged, Path(f"{staged}-wal"), Path(f"{staged}-shm")):
+                try:
+                    f.unlink()
+                except (FileNotFoundError, PermissionError):
+                    pass
         self.log("cache_restored", source.name, "warning")
+
+    def is_empty(self) -> bool:
+        with self.lock:
+            n = self.conn.execute("SELECT (SELECT COUNT(*) FROM records) + "
+                                  "(SELECT COUNT(*) FROM outbox)").fetchone()[0]
+        return n == 0
+
+    def open_ops(self) -> int:
+        with self.lock:
+            return self.conn.execute("SELECT COUNT(*) FROM outbox WHERE status IN "
+                                     "('pending','conflict','blocked','rejected')").fetchone()[0]
+
+    def wipe(self) -> None:
+        """Forget all cached data and queued work (used only after explicit confirmation
+        when switching to another server)."""
+        with self.tx():
+            for t in ("records", "outbox", "conflicts"):
+                self.conn.execute(f"DELETE FROM {t}")
+            for k in ("cursor", "epoch", "role", "username", "user_id", "last_sync_at",
+                      "last_sync_status", "last_sync_error"):
+                self.conn.execute("DELETE FROM meta WHERE key=?", (k,))
+        self.log("cache_wiped", "", "warning")
 
     def copy_file(self, target: Path) -> None:
         shutil.copyfile(self.path, target)

@@ -583,3 +583,14 @@ TH = {
     "err_housekeeping": "งานอัตโนมัติล้มเหลว: {detail}",
     "err_restore_busy": "หยุดการกู้คืน: โทเค็นหรือการอนุมัติเปลี่ยนแปลงอยู่ตลอด โปรดลองอีกครั้ง",
 }
+
+# Customer, order and sync strings (shared `commerce` package), if present.
+try:
+    from commerce.strings import EN as _COMMERCE_EN, TH as _COMMERCE_TH
+except ImportError:  # pragma: no cover - ledger-only installs
+    pass
+else:
+    for _k, _v in _COMMERCE_EN.items():
+        EN.setdefault(_k, _v)
+    for _k, _v in _COMMERCE_TH.items():
+        TH.setdefault(_k, _v)

@@ -148,10 +148,24 @@ class SyncClient:
         self.last_error: str = ""
 
     # ---------------------------------------------------------------- config
-    def configure(self, url: str, pin: str | None = None, ca_file: str | None = None) -> None:
+    def configure(self, url: str, pin: str | None = None, ca_file: str | None = None,
+                  *, wipe_cache: bool = False) -> None:
+        """Point this cache at a server. The cache and outbox belong to exactly one
+        server: switching to another server is refused while the cache holds data,
+        unless the caller explicitly confirmed wiping it (or uses another profile)."""
         url = normalize_url(url)
-        if url != self.store.meta("server_url"):
-            self.store.set_meta("cursor", "0")
+        old = self.store.meta("server_url")
+        if old and old != url:
+            if not self.store.is_empty():
+                if not wipe_cache:
+                    raise SyncError("err_c_cache_other_server", server=old)
+                if self.store.open_ops():
+                    raise SyncError("err_c_cache_unsent", count=self.store.open_ops())
+            try:
+                self.secrets.delete(self._token_key())
+            except AppError:
+                pass
+            self.store.wipe()
         self.store.set_meta("server_url", url)
         self.store.set_meta("pin_sha256", clean_pin(pin) or None)
         self.store.set_meta("ca_file", ca_file or None)
@@ -184,8 +198,16 @@ class SyncClient:
         t = self.transport()
         res = t.request("POST", "/auth/login", {"username": username, "password": password,
                                                 "device_id": self.store.device_id})
-        self.secrets.set(self._token_key(), res["token"])
         u = res["user"]
+        prev = self.store.meta("user_id")
+        if prev and prev != u["id"] and self.store.open_ops():
+            # unsent work of another account must not be sent with this account
+            try:
+                self.transport().request("POST", "/auth/logout", {}, token=res["token"])
+            except SyncError:
+                pass
+            raise SyncError("err_c_other_account_unsent", count=self.store.open_ops())
+        self.secrets.set(self._token_key(), res["token"])
         self.store.set_meta("username", u["username"])
         self.store.set_meta("role", u["role"])
         self.store.set_meta("user_id", u["id"])
@@ -202,6 +224,13 @@ class SyncClient:
         self.secrets.delete(self._token_key())
         self.store.set_meta("role", None)
         self.store.log("logout")
+
+    def _check_identity(self, me: dict) -> None:
+        uid = me["user"]["id"]
+        prev = self.store.meta("user_id")
+        if prev and prev != uid and self.store.open_ops():
+            raise SyncError("err_c_other_account_unsent", count=self.store.open_ops())
+        self.store.set_meta("user_id", uid)
 
     def call(self, method: str, path: str, body=None, query=None) -> dict:
         tok = self.token()
@@ -231,6 +260,7 @@ class SyncClient:
         summary = {"pushed": 0, "applied": 0, "conflicts": 0, "rejected": 0, "blocked": 0,
                    "pulled": 0}
         me = self.call("GET", "/me")
+        self._check_identity(me)
         self.store.set_meta("role", me["user"]["role"])
         epoch = me.get("epoch")
         if epoch and self.store.meta("epoch") not in (None, epoch):
@@ -295,8 +325,8 @@ class SyncClient:
         if not ok:
             self.store.log("integrity_mismatch", f"server={srv['counts']} local={counts}",
                            "error")
-            # heal: next sync downloads everything again
-            self.store.set_meta("cursor", "0")
+            # heal: forget server copies (local unsent work stays) and download again
+            self.store.reset_server_state()
         return {"ok": ok, "server": srv["counts"], "local": counts}
 
     def status(self) -> dict:
