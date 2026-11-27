@@ -111,6 +111,11 @@ def main(argv: list[str] | None = None) -> int:
                 result["database_exists"] = paths.database.exists()
                 result["currencies"] = len(ledger.currency_map())
                 result["audit_ok"] = ledger.verify_audit()["ok"]
+                result["commerce"] = {"legacy": (win.legacy_info or {}).get("action"),
+                                      "records": len(win.store.dataset().customers),
+                                      "open_ops": win.store.open_ops(),
+                                      "server_url": win.store.meta("server_url"),
+                                      "pages": len(win.pages)}
                 import PySide6.QtCharts  # noqa: F401 - chart module bundled
                 import openpyxl  # noqa: F401 - Excel support bundled
                 result["ok"] = result["audit_ok"] and len(result["pages"]) == len(win.pages)
